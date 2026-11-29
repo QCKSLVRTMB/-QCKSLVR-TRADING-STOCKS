@@ -93,10 +93,8 @@ def draw_trade_visuals(fig, tvh, new_avg, buy_level, sell_level, x_left, x_right
 
 def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, x_left, x_right, view):
     """Рисует шкалу дивидендной доходности, закреплённую СЛЕВА от графика.
-
     Диапазон: от min до max цены видимой области, шаг 0.25%.
-    Аннотации закреплены через xref="paper" — не двигаются при зуме.
-    Плашки выровнены по левому краю графика (x=-0.02, xanchor="right").
+    Аннотации внутри графика (x=0, xanchor="right") — не выходят за пределы.
     """
     if not div_12m or div_12m <= 0 or current_price <= 0:
         return
@@ -151,21 +149,22 @@ def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, 
             font_size = 8
 
         shapes.append(_sh(x_left, price_at_yield, x_right, price_at_yield, color, dash=dash, width=width))
-        # Плашки СЛЕВА: x=-0.02 (чуть за левым краем), xanchor="right" (текст растёт влево)
+        # ИСПРАВЛЕНО: x=0 (левый край графика), xanchor="right", cliponaxis=False
         annots.append(dict(
-            xref="paper", yref="y", x=-0.02, y=price_at_yield,
+            xref="paper", yref="y", x=0, y=price_at_yield,
             text=label, showarrow=False, xanchor="right",
-            bgcolor=bgcolor, font=dict(color="white", size=font_size)
+            bgcolor=bgcolor, font=dict(color="white", size=font_size),
+            cliponaxis=False
         ))
 
-    # Текущая цена — зелёная пунктирная поверх шкалы
     shapes.append(_sh(x_left, current_price, x_right, current_price, "#4CAF50", dash="dash", width=2))
     current_yield = div_12m / current_price * 100
     annots.append(dict(
-        xref="paper", yref="y", x=-0.02, y=current_price,
+        xref="paper", yref="y", x=0, y=current_price,
         text=f"Цена: {current_yield:.2f}%",
         showarrow=False, xanchor="right",
-        bgcolor="rgba(76, 175, 80, 0.9)", font=dict(color="white", size=10)
+        bgcolor="rgba(76, 175, 80, 0.9)", font=dict(color="white", size=10),
+        cliponaxis=False
     ))
 
     _add_shapes(fig, shapes)
@@ -196,7 +195,8 @@ def build_figure(df, *, tf_name, title, decimals, mobile, show_info=True):
     fig.update_xaxes(rangeslider_visible=False, rangebreaks=breaks, range=[df.index[0] - pd.Timedelta(hours=4), df.index[-1] + time_buffer], showgrid=True, gridcolor="lightgray", showspikes=True, spikemode="across", spikesnap="cursor", spikecolor="black", spikethickness=1, spikedash="dot")
     fig.update_yaxes(side="right", tickformat=f".{decimals}f", showgrid=True, gridcolor="lightgray", showspikes=True, spikemode="across", spikesnap="cursor", spikecolor="black", spikethickness=1, spikedash="dot", row=1, col=1)
     fig.update_yaxes(side="right", showgrid=True, gridcolor="lightgray", row=2, col=1)
-    fig.update_layout(title=title, height=900 if mobile else 800, margin=dict(l=10, r=10, t=50, b=50), plot_bgcolor="white", paper_bgcolor="white", showlegend=False, hovermode="closest", hoverlabel=hoverlabel, dragmode="pan")
+    # ИСПРАВЛЕНО: увеличен левый отступ (l=80) для плашек дивидендной шкалы
+    fig.update_layout(title=title, height=900 if mobile else 800, margin=dict(l=80, r=10, t=50, b=50), plot_bgcolor="white", paper_bgcolor="white", showlegend=False, hovermode="closest", hoverlabel=hoverlabel, dragmode="pan")
     return fig
 
 PLOT_CONFIG = {"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d"], "doubleClick": "reset"}
