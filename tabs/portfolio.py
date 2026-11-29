@@ -42,7 +42,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
         )
         score_map = dict(zip(df_ranked["SECID"], df_ranked["total_score"]))
 
-    # Стоимость по ТВХ (для синхронизации % кеша) и по рынку (для отображения)
     stocks_value_tvh = 0.0
     for p in port_data:
         inst = get_instrument(p["Тикер"], df_stocks)
@@ -77,14 +76,34 @@ def render_portfolio(df_stocks: pd.DataFrame):
     st.markdown("#### Баланс счета")
     mobile = state.g("mobile_view")
     if mobile:
-        st.number_input("Кеш / Долг (Рубли)", value=float(state.g("portfolio_cash", 0.0)), step=1000.0, format="%.2f", key="ui_cash_rub", on_change=_sync_cash_rub)
-        st.number_input("Кеш (%)", value=float(state.g("portfolio_cash_pct", 20.0)), step=1.0, format="%.1f", key="ui_cash_pct", on_change=_sync_cash_pct)
+        st.number_input(
+            "Кеш / Долг (Рубли)",
+            value=float(state.g("portfolio_cash", 0.0)),
+            step=1000.0, format="%.2f",
+            key="ui_cash_rub", on_change=_sync_cash_rub
+        )
+        st.number_input(
+            "Кеш (%)",
+            value=float(state.g("portfolio_cash_pct", 20.0)),
+            step=1.0, format="%.1f",
+            key="ui_cash_pct", on_change=_sync_cash_pct
+        )
     else:
         c1, c2 = st.columns(2)
         with c1:
-            st.number_input("Кеш / Долг (Рубли)", value=float(state.g("portfolio_cash", 0.0)), step=1000.0, format="%.2f", key="ui_cash_rub", on_change=_sync_cash_rub)
+            st.number_input(
+                "Кеш / Долг (Рубли)",
+                value=float(state.g("portfolio_cash", 0.0)),
+                step=1000.0, format="%.2f",
+                key="ui_cash_rub", on_change=_sync_cash_rub
+            )
         with c2:
-            st.number_input("Кеш (%)", value=float(state.g("portfolio_cash_pct", 20.0)), step=1.0, format="%.1f", key="ui_cash_pct", on_change=_sync_cash_pct)
+            st.number_input(
+                "Кеш (%)",
+                value=float(state.g("portfolio_cash_pct", 20.0)),
+                step=1.0, format="%.1f",
+                key="ui_cash_pct", on_change=_sync_cash_pct
+            )
 
     tickers = df_port["Тикер"].tolist()
     with st.spinner("Загрузка дивидендов..."):
@@ -99,7 +118,11 @@ def render_portfolio(df_stocks: pd.DataFrame):
     if not planned_amounts:
         st.warning("Таблица «Ребалансировка» пуста. Рекомендации будут равны 0.")
 
-    st.caption(f"Ставка ЦБ: **{cb_rate:.2f}%** | Доходность индекса стаб.див: **{index_div_yield:.2f}%** | Налог: **{tax_rate*100:.0f}%**")
+    st.caption(
+        f"Ставка ЦБ: **{cb_rate:.2f}%** | "
+        f"Доходность индекса стаб.див: **{index_div_yield:.2f}%** | "
+        f"Налог: **{tax_rate*100:.0f}%**"
+    )
 
     rows = []
     total_value = 0.0
@@ -193,7 +216,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
 
     df_res = pd.DataFrame(rows)
 
-    # Итоговые метрики с учётом плеча
     cash = float(state.g("portfolio_cash", 0.0))
     equity = total_value + cash
     margin_loan = max(-cash, 0.0)
@@ -202,7 +224,10 @@ def render_portfolio(df_stocks: pd.DataFrame):
     st.markdown("#### Итоги портфеля")
     i1, i2, i3, i4, i5 = st.columns(5)
     i1.metric("Собственный капитал", f"{equity:,.0f} ₽")
-    i2.metric("Долг (плечо)" if margin_loan > 0 else "Кеш", f"{margin_loan:,.0f} ₽" if margin_loan > 0 else f"{cash:,.0f} ₽")
+    i2.metric(
+        "Долг (плечо)" if margin_loan > 0 else "Кеш",
+        f"{margin_loan:,.0f} ₽" if margin_loan > 0 else f"{cash:,.0f} ₽"
+    )
     i3.metric("Див. брутто (12м)", f"{total_gross_div:,.0f} ₽")
     i4.metric("Див. нетто (12м)", f"{total_net_div:,.0f} ₽")
     i5.metric("Див. доходность", f"{div_yield_portfolio:.2f}%")
