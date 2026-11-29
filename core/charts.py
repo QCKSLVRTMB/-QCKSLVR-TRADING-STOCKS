@@ -92,9 +92,11 @@ def draw_trade_visuals(fig, tvh, new_avg, buy_level, sell_level, x_left, x_right
     _add_annots(fig, annots)
 
 def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, x_left, x_right, view):
-    """Рисует шкалу дивидендной доходности слева от графика.
+    """Рисует шкалу дивидендной доходности — ТОЛЬКО плашки слева, без линий.
+
     Диапазон: от min до max цены видимой области, шаг 0.25%.
-    Аннотации позиционируются через xref="paper", x=0, xanchor="right".
+    Аннотации закреплены через xref="paper", x=0, xanchor="right".
+    Пунктирные линии через график НЕ рисуются.
     """
     if not div_12m or div_12m <= 0 or current_price <= 0:
         return
@@ -122,7 +124,7 @@ def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, 
     if not yields:
         return
 
-    shapes, annots = [], []
+    annots = []
 
     for yield_pct in yields:
         price_at_yield = div_12m / (yield_pct / 100)
@@ -133,30 +135,26 @@ def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, 
         is_index = index_div_yield > 0 and abs(yield_pct - index_div_yield) < 0.01
 
         if is_cb:
-            color, dash, width = "#D32F2F", "solid", 2
             label = f"ЦБ {yield_pct:.2f}%"
             bgcolor = "rgba(211, 47, 47, 0.9)"
             font_size = 10
         elif is_index:
-            color, dash, width = "#1976D2", "solid", 2
             label = f"Инд.ст.див {yield_pct:.2f}%"
             bgcolor = "rgba(25, 118, 210, 0.9)"
             font_size = 10
         else:
-            color, dash, width = "rgba(158, 158, 158, 0.55)", "dot", 1
             label = f"{yield_pct:.2f}%"
             bgcolor = "rgba(120, 120, 120, 0.75)"
             font_size = 8
 
-        shapes.append(_sh(x_left, price_at_yield, x_right, price_at_yield, color, dash=dash, width=width))
-        # x=0 (левый край графика), xanchor="right" — текст растёт влево в область margin
+        # Только плашка, без линии
         annots.append(dict(
             xref="paper", yref="y", x=0, y=price_at_yield,
             text=label, showarrow=False, xanchor="right",
             bgcolor=bgcolor, font=dict(color="white", size=font_size)
         ))
 
-    shapes.append(_sh(x_left, current_price, x_right, current_price, "#4CAF50", dash="dash", width=2))
+    # Плашка текущей цены — без линии
     current_yield = div_12m / current_price * 100
     annots.append(dict(
         xref="paper", yref="y", x=0, y=current_price,
@@ -165,7 +163,6 @@ def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, 
         bgcolor="rgba(76, 175, 80, 0.9)", font=dict(color="white", size=10)
     ))
 
-    _add_shapes(fig, shapes)
     _add_annots(fig, annots)
 
 def build_figure(df, *, tf_name, title, decimals, mobile, show_info=True):
