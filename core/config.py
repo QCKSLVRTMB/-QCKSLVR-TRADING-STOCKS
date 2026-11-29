@@ -5,9 +5,7 @@ APP_TITLE = "Калькулятор акций MOEX"
 TREND_VALUES = ["вверх", "вниз", "рейндж"]
 DIRECTIONS = ["LONG", "SHORT"]
 
-# Дата экстремума по умолчанию
 DEFAULT_EXTREME_DATE = "24.07.2026"
-
 DEFAULT_CB_RATE = 14.00
 DEFAULT_CASH_RESERVE = 20.0
 DEFAULT_TAX_RATE = 13.0
