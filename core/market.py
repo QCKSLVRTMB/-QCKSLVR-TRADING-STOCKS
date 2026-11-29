@@ -141,4 +141,76 @@ def fetch_dividends_dohod(ticker: str) -> dict:
     try:
         r = _session().get(url, timeout=(10, 15))
         if r.status_code != 200: return result
-        soup = BeautifulSoup(r.text,
+        soup = BeautifulSoup(r.text, "html.parser")
+        text = soup.get_text(separator=" ", strip=True)
+        for keyword in ["DSI", "стабильности"]:
+            matches = re.finditer(rf"{keyword}[^\d]*([\d]+[.,]?[\d]*)", text, re.IGNORECASE)
+            for match in matches:
+                try:
+                    val_str = match.group(1).replace(",", ".")
+                    val = float(val_str)
+                    if val > 1.0: val = val / 100.0
+                    if 0.0 <= val <= 1.0:
+                        result["dsi"] = val
+                        break
+                except ValueError:
+                    pass
+            if result["dsi"] > 0: break
+        div_match = re.search(r"Совокупные дивиденды в следующие 12m:\s*([0-9]+[.,]?[0-9]*)\s*руб", text, re.IGNORECASE)
+        if div_match:
+            result["div_12m"] = float(div_match.group(1).replace(",", "."))
+        else:
+            div_match_alt = re.search(r"след\s*12m\.?\s*\(прогноз\)\s*\|\s*([0-9]+[.,]?[0-9]*)", text, re.IGNORECASE)
+            if div_match_alt:
+                result["div_12m"] = float(div_match_alt.group(1).replace(",", "."))
+        return result
+    except Exception:
+        return result
+
+
+@st.cache_data(ttl=86400, show_spinner=False)
+def fetch_many_dividends(tickers: list[str]) -> dict[str, dict]:
+    result = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=10) as executor:
+        future_to_ticker = {executor.submit(fetch_dividends_dohod, t): t for t in tickers}
+        try:
+            for future in concurrent.futures.as_completed(future_to_ticker, timeout=60):
+                t = future_to_ticker[future]
+                try: result[t] = future.result(timeout=5)
+                except Exception: result[t] = {"div_12m": 0.0, "dsi": 0.0}
+        except concurrent.futures.TimeoutError:
+            pass
+    return result
+
+
+@st.cache_data(ttl=3600, show_spinner=False)
+def fetch_moex_candles(ticker: str, interval: int, days_back: int = 60, market: str = "shares") -> pd.DataFrame:
+    frm = (datetime.now() - timedelta(days=days_back)).strftime("%Y-%m-%d")
+    till = (datetime.now() + timedelta(days=1)).strftime("%Y-%m-%d")
+    url = ISS_CANDLES.format(market=market, ticker=ticker)
+    chunks, start = [], 0
+    for _ in range(30):
+        try:
+            r = _session().get(url, params={"interval": interval, "from": frm, "till": till, "start": start, "iss.meta": "off"}, timeout=15)
+            r.raise_for_status()
+            block = r.json().get("candles") or {}
+        except Exception:
+            break
+        data = block.get("data") or []
+        if not data: break
+        chunks.append(pd.DataFrame(data, columns=block["columns"]))
+        if len(data) < 500: break
+        start += 500
+        time.sleep(0.1)
+    if not chunks: return pd.DataFrame()
+    df = pd.concat(chunks, ignore_index=True).drop_duplicates(subset=["begin"])
+    need = {"begin", "open", "high", "low", "close"}
+    if not need.issubset(df.columns): return pd.DataFrame()
+    df = df.rename(columns={"begin": "Date", "open": "Open", "high": "High", "low": "Low", "close": "Close", "volume": "Volume"})
+    if "Volume" not in df: df["Volume"] = 0.0
+    df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
+    for col in ["Open", "High", "Low", "Close", "Volume"]:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    df = df.set_index("Date").sort_index().dropna(subset=["Open", "High", "Low", "Close"])
+    df["Volume"] = df["Volume"].fillna(0.0)
+    return df[["Open", "High", "Low", "Close", "Volume"]]
