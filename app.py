@@ -1,4 +1,3 @@
-# app.py
 from __future__ import annotations
 import streamlit as st
 from datetime import datetime
@@ -27,8 +26,10 @@ G = S["global"]
 with st.spinner("Загрузка котировок MOEX..."):
     df_stocks = fetch_moex_stocks()
 
+
 def _sync(key, gkey):
     state.set_global(gkey, st.session_state[key])
+
 
 def _sync_extreme():
     val = st.session_state.sb_extreme
@@ -38,8 +39,10 @@ def _sync_extreme():
     except ValueError:
         st.error("Неверный формат даты. Используйте DD.MM.YYYY")
 
+
 def _file_hash(f) -> str:
     return hashlib.md5(f.getvalue()).hexdigest()
+
 
 def _parse_cash_value(val) -> float:
     if pd.isna(val):
@@ -54,6 +57,7 @@ def _parse_cash_value(val) -> float:
         return float(s)
     except (ValueError, TypeError):
         return 0.0
+
 
 def _find_cash_by_keywords(df_raw: pd.DataFrame) -> tuple:
     cash_trader = 0.0
@@ -78,6 +82,7 @@ def _find_cash_by_keywords(df_raw: pd.DataFrame) -> tuple:
                     margin_loan = parsed
                     break
     return cash_trader, total_cash, margin_loan
+
 
 def _parse_rebalance_table(df_raw: pd.DataFrame) -> tuple[list[dict], dict]:
     sectors_data = []
@@ -108,9 +113,11 @@ def _parse_rebalance_table(df_raw: pd.DataFrame) -> tuple[list[dict], dict]:
         if pd.isna(sector_val):
             continue
         sector = str(sector_val).strip()
-        known_sectors = ["Нефтегаз", "Финансовый", "Металлы и добыча", "Энергетика",
-                        "Телекомы", "Потребительский", "Химия", "Инновации",
-                        "Транспорт", "ИТ", "Строительство", "Разное"]
+        known_sectors = [
+            "Нефтегаз", "Финансовый", "Металлы и добыча", "Энергетика",
+            "Телекомы", "Потребительский", "Химия", "Инновации",
+            "Транспорт", "ИТ", "Строительство", "Разное"
+        ]
         if sector not in known_sectors:
             continue
         pct = 0.0
@@ -129,6 +136,7 @@ def _parse_rebalance_table(df_raw: pd.DataFrame) -> tuple[list[dict], dict]:
         sectors_data.append({"Сектор": sector, "Доля, %": pct})
         tickers_data[sector] = tickers
     return sectors_data, tickers_data
+
 
 def _parse_debug_file(df_debug: pd.DataFrame) -> dict:
     overrides = {}
@@ -174,6 +182,7 @@ def _parse_debug_file(df_debug: pd.DataFrame) -> dict:
             overrides[t] = entry
     return overrides
 
+
 def _parse_index_div_yield(df_dsi: pd.DataFrame) -> float:
     if df_dsi is None or df_dsi.empty:
         return 0.0
@@ -192,9 +201,7 @@ def _parse_index_div_yield(df_dsi: pd.DataFrame) -> float:
                 pass
     return 0.0
 
-# ============================================================
-# Excel-парсеры
-# ============================================================
+
 _TICKER_RE = re.compile(r'^[A-ZА-Я0-9]{1,10}$')
 _W_ALIASES = {
     "вверх": "вверх", "up": "вверх", "рост": "вверх",
@@ -202,10 +209,12 @@ _W_ALIASES = {
     "рейндж": "рейндж", "range": "рейндж", "боковик": "рейндж", "flat": "рейндж",
 }
 
+
 def _norm(text) -> str:
     if pd.isna(text):
         return ""
     return re.sub(r'[^\wа-яё]', '', str(text).strip().lower(), flags=re.IGNORECASE)
+
 
 def _split_class(raw) -> tuple[str, str]:
     if pd.isna(raw):
@@ -219,15 +228,16 @@ def _split_class(raw) -> tuple[str, str]:
         if s_raw.endswith(pat) and len(s_raw) > len(pat):
             m = _norm(pat)
             if m and s_norm.endswith(m):
-                return s_norm[: -len(m)], "preferred"
+                return s_norm[:-len(m)], "preferred"
     return s_norm, "preferred"
     for pat in ('-ord', ' ord', '-ао', ' ао', '-ao', ' ao'):
         if s_raw.endswith(pat) and len(s_raw) > len(pat):
             m = _norm(pat)
             if m and s_norm.endswith(m):
-                return s_norm[: -len(m)], "common"
+                return s_norm[:-len(m)], "common"
     return s_norm, "common"
     return s_norm, "common"
+
 
 def _lookup_ticker(name, name_index: dict):
     base, cls = _split_class(name)
@@ -255,6 +265,7 @@ def _lookup_ticker(name, name_index: dict):
             return ticker
     return None
 
+
 def _parse_arsagera(df_ars) -> tuple[dict, dict]:
     ars_dict, name_index = {}, {}
     if df_ars is None or df_ars.empty:
@@ -280,6 +291,7 @@ def _parse_arsagera(df_ars) -> tuple[dict, dict]:
                 name_index.setdefault((base, cls), ticker)
     return ars_dict, name_index
 
+
 def _to_float_safe(v):
     if v is None or (isinstance(v, float) and pd.isna(v)):
         return None
@@ -298,6 +310,7 @@ def _to_float_safe(v):
     except (TypeError, ValueError):
         return None
 
+
 def _is_12m_period(p) -> bool:
     if p is None or (isinstance(p, float) and pd.isna(p)):
         return False
@@ -306,23 +319,27 @@ def _is_12m_period(p) -> bool:
     s = s.replace("\u00a0", " ")
     return ("12м" in s) or ("12 м" in s)
 
+
 def _parse_dsi(df_dsi, name_index: dict) -> tuple[dict, dict]:
     dsi_dict: dict = {}
     div_12m_dict: dict = {}
     if df_dsi is None or df_dsi.empty:
         return dsi_dict, div_12m_dict
+
     def _find_col(*substrs):
         for c in df_dsi.columns:
             cn = str(c).strip().lower()
             if any(s.lower() in cn for s in substrs):
                 return c
         return None
-    col_name   = _find_col("акци")
-    col_dsi    = _find_col("dsi")
+
+    col_name = _find_col("акци")
+    col_dsi = _find_col("dsi")
     col_period = _find_col("период")
     col_payout = _find_col("выплат")
     if col_name is None:
         return dsi_dict, div_12m_dict
+
     for _, row in df_dsi.iterrows():
         name = row[col_name]
         if pd.isna(name):
@@ -340,6 +357,7 @@ def _parse_dsi(df_dsi, name_index: dict) -> tuple[dict, dict]:
                 if pv is not None and pv > div_12m_dict.get(ticker, -1):
                     div_12m_dict[ticker] = pv
     return dsi_dict, div_12m_dict
+
 
 def _parse_w_any(xls: pd.ExcelFile) -> dict:
     sheet_name = "W-формации" if "W-формации" in xls.sheet_names else xls.sheet_names[0]
@@ -377,6 +395,7 @@ def _parse_w_any(xls: pd.ExcelFile) -> dict:
             result[ticker] = _W_ALIASES[direction]
     return result
 
+
 def _parse_dividends_sheet(xls: pd.ExcelFile) -> tuple[dict, list]:
     sheet_name = next((s for s in xls.sheet_names if "дивиденд" in s.lower()), None)
     if not sheet_name:
@@ -394,6 +413,7 @@ def _parse_dividends_sheet(xls: pd.ExcelFile) -> tuple[dict, list]:
     d_buy_col = next((c for k, c in cols.items() if "купить" in k), None)
     if not t_col or not v_col:
         return {}, []
+
     def parse_date(val):
         if pd.isna(val):
             return None
@@ -413,6 +433,7 @@ def _parse_dividends_sheet(xls: pd.ExcelFile) -> tuple[dict, list]:
             return dt if not pd.isna(dt) else None
         except Exception:
             return None
+
     summed = {}
     div_list = []
     now = pd.Timestamp.now().normalize()
@@ -449,6 +470,7 @@ def _parse_dividends_sheet(xls: pd.ExcelFile) -> tuple[dict, list]:
             "Выплата до...": dt_pay.strftime("%d.%m.%Y") if dt_pay else "-",
         })
     return summed, div_list
+
 
 def _parse_portfolio_any(df_raw: pd.DataFrame, df_stocks: pd.DataFrame) -> tuple[list[dict], float]:
     if df_raw is None or df_raw.empty:
@@ -510,6 +532,7 @@ def _parse_portfolio_any(df_raw: pd.DataFrame, df_stocks: pd.DataFrame) -> tuple
         records.append({"Тикер": t, "ТВХ": p, "Лотов": q, "Сектор": sec})
     return records, cash_val
 
+
 # ============================================================
 # Сайдбар
 # ============================================================
@@ -568,14 +591,13 @@ with st.sidebar:
 
     st.divider()
 
-    # Сводка портфеля с поддержкой отрицательного кеша (плеча)
     portfolio_data = G.get("portfolio_data", [])
     portfolio_cash = float(G.get("portfolio_cash", 0.0))
 
     if portfolio_data:
         st.header("Портфель")
         st.metric("Позиций", len(portfolio_data))
-        
+
         if portfolio_cash < 0:
             st.metric("Долг (плечо)", f"{abs(portfolio_cash):,.0f} руб.")
             st.warning("Портфель использует заемные средства.")
@@ -650,7 +672,10 @@ with st.sidebar:
                 state.set_global("future_div_list", div_list)
                 if div_12m_from_dsi:
                     state.set_global("div_12m_from_dsi", div_12m_from_dsi)
-                fund_data = {t: {"ars_group": ars_dict.get(t, 0), "dsi": dsi_dict.get(t, 0.0)} for t in set(ars_dict) | set(dsi_dict)}
+                fund_data = {
+                    t: {"ars_group": ars_dict.get(t, 0), "dsi": dsi_dict.get(t, 0.0)}
+                    for t in set(ars_dict) | set(dsi_dict)
+                }
                 if fund_data or div_dict:
                     state.set_global("fundamental_data", fund_data)
                 if index_div_yield > 0:
@@ -756,9 +781,7 @@ with st.sidebar:
         if parsed:
             state.replace_state(parsed)
             portfolio_cash = parsed.get("global", {}).get("portfolio_cash", 0.0)
-            # ИСПРАВЛЕНИЕ: разрешаем отрицательный кеш при импорте
             st.session_state["ui_cash_rub"] = float(portfolio_cash)
-            
             portfolio_data = parsed.get("global", {}).get("portfolio_data", [])
             if portfolio_data:
                 stocks_value = sum(p.get("ТВХ", 0) * p.get("Лотов", 0) for p in portfolio_data)
@@ -775,6 +798,7 @@ with st.sidebar:
                 st.session_state["rebal_tickers"] = parsed["global"]["rebal_tickers_data"]
             st.success("Загружено!")
             st.rerun()
+
 
 # ============================================================
 # Вкладки
