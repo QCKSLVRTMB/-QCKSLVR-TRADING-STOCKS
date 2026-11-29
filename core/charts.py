@@ -94,28 +94,22 @@ def draw_trade_visuals(fig, tvh, new_avg, buy_level, sell_level, x_left, x_right
 def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, x_left, x_right, view):
     """Рисует шкалу дивидендной доходности, закреплённую справа от графика.
 
-    - Диапазон: от min до max цены видимой области, округлённый до шага 0.25%
-    - Красная сплошная: ставка ЦБ (если попадает в диапазон)
-    - Синяя сплошная: индекс стабильных дивидендов (если попадает)
-    - Зелёная пунктирная: текущая цена
-    - Серые пунктирные: промежуточные уровни
-    - Аннотации закреплены справа (xref="paper"), не двигаются при зуме
+    Диапазон: от min до max цены видимой области, округлённый до шага 0.25%.
+    Аннотации закреплены через xref="paper" — не двигаются при зуме.
     """
     if not div_12m or div_12m <= 0 or current_price <= 0:
         return
     if view is None or view.empty:
         return
 
-    # Определяем диапазон доходностей по min/max цены видимой области
     min_price = float(view["Low"].min())
     max_price = float(view["High"].max())
     if min_price <= 0 or max_price <= 0 or max_price <= min_price:
         return
 
-    max_yield = div_12m / min_price * 100  # при min цене — max доходность
-    min_yield = div_12m / max_price * 100  # при max цене — min доходность
+    max_yield = div_12m / min_price * 100
+    min_yield = div_12m / max_price * 100
 
-    # Округляем до шага 0.25%
     step = 0.25
     start_yield = math.floor(min_yield / step) * step
     end_yield = math.ceil(max_yield / step) * step
@@ -155,17 +149,13 @@ def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, 
             bgcolor = "rgba(120, 120, 120, 0.75)"
             font_size = 8
 
-        # Линия — по всему графику (xref="x")
         shapes.append(_sh(x_left, price_at_yield, x_right, price_at_yield, color, dash=dash, width=width))
-        # Аннотация — закреплена справа (xref="paper")
         annots.append(dict(
             xref="paper", yref="y", x=1.02, y=price_at_yield,
-            text=label,
-            showarrow=False, xanchor="left",
+            text=label, showarrow=False, xanchor="left",
             bgcolor=bgcolor, font=dict(color="white", size=font_size)
         ))
 
-    # Текущая цена — зелёная пунктирная поверх шкалы
     shapes.append(_sh(x_left, current_price, x_right, current_price, "#4CAF50", dash="dash", width=2))
     current_yield = div_12m / current_price * 100
     annots.append(dict(
