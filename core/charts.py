@@ -92,9 +92,9 @@ def draw_trade_visuals(fig, tvh, new_avg, buy_level, sell_level, x_left, x_right
     _add_annots(fig, annots)
 
 def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, x_left, x_right, view):
-    """Рисует шкалу дивидендной доходности, закреплённую СЛЕВА от графика.
+    """Рисует шкалу дивидендной доходности слева от графика.
     Диапазон: от min до max цены видимой области, шаг 0.25%.
-    Аннотации внутри графика (x=0, xanchor="right") — не выходят за пределы.
+    Аннотации позиционируются через xref="paper", x=0, xanchor="right".
     """
     if not div_12m or div_12m <= 0 or current_price <= 0:
         return
@@ -149,12 +149,11 @@ def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, 
             font_size = 8
 
         shapes.append(_sh(x_left, price_at_yield, x_right, price_at_yield, color, dash=dash, width=width))
-        # ИСПРАВЛЕНО: x=0 (левый край графика), xanchor="right", cliponaxis=False
+        # x=0 (левый край графика), xanchor="right" — текст растёт влево в область margin
         annots.append(dict(
             xref="paper", yref="y", x=0, y=price_at_yield,
             text=label, showarrow=False, xanchor="right",
-            bgcolor=bgcolor, font=dict(color="white", size=font_size),
-            cliponaxis=False
+            bgcolor=bgcolor, font=dict(color="white", size=font_size)
         ))
 
     shapes.append(_sh(x_left, current_price, x_right, current_price, "#4CAF50", dash="dash", width=2))
@@ -163,8 +162,7 @@ def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, 
         xref="paper", yref="y", x=0, y=current_price,
         text=f"Цена: {current_yield:.2f}%",
         showarrow=False, xanchor="right",
-        bgcolor="rgba(76, 175, 80, 0.9)", font=dict(color="white", size=10),
-        cliponaxis=False
+        bgcolor="rgba(76, 175, 80, 0.9)", font=dict(color="white", size=10)
     ))
 
     _add_shapes(fig, shapes)
@@ -195,7 +193,7 @@ def build_figure(df, *, tf_name, title, decimals, mobile, show_info=True):
     fig.update_xaxes(rangeslider_visible=False, rangebreaks=breaks, range=[df.index[0] - pd.Timedelta(hours=4), df.index[-1] + time_buffer], showgrid=True, gridcolor="lightgray", showspikes=True, spikemode="across", spikesnap="cursor", spikecolor="black", spikethickness=1, spikedash="dot")
     fig.update_yaxes(side="right", tickformat=f".{decimals}f", showgrid=True, gridcolor="lightgray", showspikes=True, spikemode="across", spikesnap="cursor", spikecolor="black", spikethickness=1, spikedash="dot", row=1, col=1)
     fig.update_yaxes(side="right", showgrid=True, gridcolor="lightgray", row=2, col=1)
-    # ИСПРАВЛЕНО: увеличен левый отступ (l=80) для плашек дивидендной шкалы
+    # УВЕЛИЧЕН левый отступ (l=80) для плашек дивидендной шкалы
     fig.update_layout(title=title, height=900 if mobile else 800, margin=dict(l=80, r=10, t=50, b=50), plot_bgcolor="white", paper_bgcolor="white", showlegend=False, hovermode="closest", hoverlabel=hoverlabel, dragmode="pan")
     return fig
 
