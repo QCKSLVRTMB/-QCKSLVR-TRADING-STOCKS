@@ -45,15 +45,12 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     inst = get_instrument(ticker, df_stocks)
     tdata = state.ticker(ticker)
     mobile = state.g("mobile_view")
-    # Получаем данные портфеля для этого тикера
     portfolio_data_list = state.g("portfolio_data", [])
     port_item = next((p for p in portfolio_data_list if p.get("Тикер") == ticker), None)
-    # Загружаем дивиденды за 12 месяцев (dohod.ru)
     with st.spinner("Загрузка дивидендов..."):
         divs = fetch_dividends_dohod(ticker)
         div_12m = divs.get("div_12m", 0.0)
     st.subheader(f"{ticker} — {inst.name}")
-    # Текущие метрики
     c1, c2, c3, c4 = st.columns(4)
     c1.metric("Цена", f"{inst.price:.2f} ₽", f"{inst.change_pct:+.2f}%" if hasattr(inst, 'change_pct') else None)
     c2.metric("Лот", f"{inst.lot_size} шт.")
@@ -145,9 +142,6 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
             elif buy_level > 0:
                 r3.metric("Риск до покупки", f"{(1 - buy_level / avg_price) * 100:.2f}%")
 
-    # ============================================================
-    # Графики рынка — три toggle в ряд
-    # ============================================================
     st.markdown("#### Графики рынка")
     c_tog1, c_tog2, c_tog3 = st.columns(3)
     with c_tog1:
@@ -160,7 +154,6 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
         show_custom_clusters = st.toggle("Диапазон кластеров (W)", value=tdata.get("show_custom_clusters", False), key=f"clu_custom_{ticker}")
         tdata["show_custom_clusters"] = show_custom_clusters
 
-    # Параметры для шкалы дивидендной доходности
     cb_rate = float(state.g("cb_rate", 14.0))
     _raw_idx = float(state.g("index_div_yield", 0.0) or 0.0)
     index_div_yield = _raw_idx * 100 if 0 < _raw_idx < 1.5 else _raw_idx
@@ -229,7 +222,7 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
                 ticker, tf_name, cfg, inst, tdata, mobile,
                 old_tvh_line, new_avg_line, buy_level, sell_level,
                 clusters_data, clusters_d1_data, custom_clusters_data,
-                show_div_scale=show_div_scale,
+                show_div_scale=False,
                 div_12m=div_12m,
                 cb_rate=cb_rate,
                 index_div_yield=index_div_yield,
@@ -345,7 +338,7 @@ def _render_tf_chart(
                         pass
                     snapped_y = float(bar['Low']) if is_last_high else float(bar['High'])
                     new_pts.append([str(bar.name), float(snapped_y)])
-            else:  # fib
+            else:
                 if len(new_pts) == 0:
                     new_pts.append([str(bar.name), float(bar['High']) if abs(y-float(bar['High']))<abs(y-float(bar['Low'])) else float(bar['Low'])])
                 elif len(new_pts) == 1:
@@ -363,7 +356,6 @@ def _render_tf_chart(
             chart_data[target_tool] = new_pts
             state.autosave(force=True)
             st.rerun()
-    # Сборка данных для отрисовки
     w_ch_s, w_fib_s = tdata["charts"]["W"].get("channel", []), tdata["charts"]["W"].get("fib", [])
     w_cr_s = tdata["charts"]["W"].get("cluster_range", [])
     d1_ch_s = tdata["charts"]["D1"].get("channel", [])
@@ -387,22 +379,13 @@ def _render_tf_chart(
     if clusters_data: charts.draw_clusters(fig, clusters_data, x_left, x_right, color="orange")
     if clusters_d1_data: charts.draw_clusters(fig, clusters_d1_data, x_left, x_right, color="purple")
     if custom_clusters_data: charts.draw_clusters(fig, custom_clusters_data, x_left, x_right, color="blue")
-    # Отрисовка шкалы дивидендной доходности (view нужен для min/max цены)
-    if show_div_scale:
-        charts.draw_div_yield_scale(
-            fig, div_12m, inst.price, cb_rate, index_div_yield,
-            x_left, x_right, view
-        )
     if show_tools:
-        # Отрисовка W
         if w_ch_s: charts.draw_channel(fig, w_ch_s, x_right, color="purple")
         if w_fib_s: charts.draw_fib(fig, w_fib_s, x_left, x_right, "purple", "0.5 W")
         if w_cr_s and len(w_cr_s) == 2: charts.draw_zigzag(fig, w_cr_s, "#2196F3", "Диапазон W")
-        # Отрисовка D1
         if d1_ch_s: charts.draw_channel(fig, d1_ch_s, x_right, color="blue")
         if d1_zig_s: charts.draw_zigzag(fig, d1_zig_s, "#26a69a", "Тенденция (D1)")
         if d1_fib_s: charts.draw_fib(fig, d1_fib_s, x_left, x_right, "blue", "0.5 D1")
-        # Отрисовка H1
         if h1_zig_s and tf_name in ["D1", "H1"]: charts.draw_zigzag(fig, h1_zig_s, "#ef5350", "Зигзаг (H1)")
         if h1_fib_s and tf_name == "H1": charts.draw_fib(fig, h1_fib_s, x_left, x_right, "green", "0.5 H1")
     if show_position:
