@@ -1,4 +1,3 @@
-# core/config.py
 from __future__ import annotations
 
 SCHEMA_VERSION = 5
@@ -6,7 +5,7 @@ APP_TITLE = "Калькулятор акций MOEX"
 TREND_VALUES = ["вверх", "вниз", "рейндж"]
 DIRECTIONS = ["LONG", "SHORT"]
 
-# ИЗМЕНЕНО: дата экстремума по умолчанию
+# Дата экстремума по умолчанию
 DEFAULT_EXTREME_DATE = "24.07.2026"
 
 DEFAULT_CB_RATE = 14.00
