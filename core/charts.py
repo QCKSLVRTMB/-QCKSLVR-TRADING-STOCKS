@@ -92,11 +92,9 @@ def draw_trade_visuals(fig, tvh, new_avg, buy_level, sell_level, x_left, x_right
     _add_annots(fig, annots)
 
 def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, x_left, x_right, view):
-    """Рисует шкалу дивидендной доходности — ТОЛЬКО плашки слева, без линий.
-
+    """Рисует шкалу дивидендной доходности слева от графика (только плашки, без линий).
     Диапазон: от min до max цены видимой области, шаг 0.25%.
     Аннотации закреплены через xref="paper", x=0, xanchor="right".
-    Пунктирные линии через график НЕ рисуются.
     """
     if not div_12m or div_12m <= 0 or current_price <= 0:
         return
@@ -147,14 +145,12 @@ def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, 
             bgcolor = "rgba(120, 120, 120, 0.75)"
             font_size = 8
 
-        # Только плашка, без линии
         annots.append(dict(
             xref="paper", yref="y", x=0, y=price_at_yield,
             text=label, showarrow=False, xanchor="right",
             bgcolor=bgcolor, font=dict(color="white", size=font_size)
         ))
 
-    # Плашка текущей цены — без линии
     current_yield = div_12m / current_price * 100
     annots.append(dict(
         xref="paper", yref="y", x=0, y=current_price,
@@ -190,7 +186,7 @@ def build_figure(df, *, tf_name, title, decimals, mobile, show_info=True):
     fig.update_xaxes(rangeslider_visible=False, rangebreaks=breaks, range=[df.index[0] - pd.Timedelta(hours=4), df.index[-1] + time_buffer], showgrid=True, gridcolor="lightgray", showspikes=True, spikemode="across", spikesnap="cursor", spikecolor="black", spikethickness=1, spikedash="dot")
     fig.update_yaxes(side="right", tickformat=f".{decimals}f", showgrid=True, gridcolor="lightgray", showspikes=True, spikemode="across", spikesnap="cursor", spikecolor="black", spikethickness=1, spikedash="dot", row=1, col=1)
     fig.update_yaxes(side="right", showgrid=True, gridcolor="lightgray", row=2, col=1)
-    # УВЕЛИЧЕН левый отступ (l=80) для плашек дивидендной шкалы
+    # Увеличен левый отступ для плашек дивидендной шкалы
     fig.update_layout(title=title, height=900 if mobile else 800, margin=dict(l=80, r=10, t=50, b=50), plot_bgcolor="white", paper_bgcolor="white", showlegend=False, hovermode="closest", hoverlabel=hoverlabel, dragmode="pan")
     return fig
 
