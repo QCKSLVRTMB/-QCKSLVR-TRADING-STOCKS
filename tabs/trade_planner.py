@@ -9,8 +9,10 @@ from core.config import INTERVALS, TOOLS
 from core.market import fetch_moex_candles, fetch_dividends_dohod
 from ui.theme import seg
 
+
 def snap_points(pts, df):
-    if not pts or df.empty: return pts
+    if not pts or df.empty:
+        return pts
     snapped = []
     for p_str, p_val in pts:
         try:
@@ -33,13 +35,16 @@ def snap_points(pts, df):
                 is_high = abs(p_float - bar['High']) <= abs(p_float - bar['Low'])
                 start = max(0, idx - 1000)
                 end = min(len(df) - 1, idx + 1000)
-                sub_df = df.iloc[start:end+1]
-                if is_high: exact_idx = (sub_df['High'] - p_float).abs().idxmin()
-                else: exact_idx = (sub_df['Low'] - p_float).abs().idxmin()
+                sub_df = df.iloc[start:end + 1]
+                if is_high:
+                    exact_idx = (sub_df['High'] - p_float).abs().idxmin()
+                else:
+                    exact_idx = (sub_df['Low'] - p_float).abs().idxmin()
                 snapped.append([str(exact_idx), p_float])
             else:
                 snapped.append([str(p_str), p_float])
     return snapped
+
 
 def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     inst = get_instrument(ticker, df_stocks)
@@ -83,7 +88,8 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
         sell_level = st.number_input("Уровень продаж", value=float(tdata.get("sell_level") or 0.0), step=float(inst.min_step), format=f"%.{inst.decimals}f", key=f"sell_{ticker}")
         tdata["sell_level"] = float(sell_level) if sell_level > 0 else None
     st.markdown("#### Расчет усреднения (ТВХ)")
-    if "entries" not in tdata: tdata["entries"] = []
+    if "entries" not in tdata:
+        tdata["entries"] = []
     rows = []
     if port_item:
         rows.append({"Цена": float(port_item["ТВХ"]), "Лотов": int(port_item["Лотов"]), "Комментарий": "Из портфеля", "Lock": True})
@@ -141,22 +147,22 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
                 r3.metric("Доходность до продажи", f"{(sell_level / avg_price - 1) * 100:.2f}%")
             elif buy_level > 0:
                 r3.metric("Риск до покупки", f"{(1 - buy_level / avg_price) * 100:.2f}%")
-    
+
     # ============================================================
     # Графики рынка — строгий порядок переключателей
     # ============================================================
     st.markdown("#### Графики рынка")
-    
-    # Ряд 1: Кластеры по зигзагу
+
+    # Ряд 1: Кластеры по зигзагу D1 (H1 — красные, D1 — зелёные)
     row1 = st.columns(2)
     with row1[0]:
-        show_clusters_w = st.toggle("Кластеры (W)", value=tdata.get("show_clusters_w", False), key=f"clu_w_{ticker}")
-        tdata["show_clusters_w"] = show_clusters_w
-    with row1[1]:
         show_clusters_h1 = st.toggle("Кластеры (H1)", value=tdata.get("show_clusters_h1", False), key=f"clu_h1_{ticker}")
         tdata["show_clusters_h1"] = show_clusters_h1
-    
-    # Ряд 2: Диапазон кластеров
+    with row1[1]:
+        show_clusters_d1 = st.toggle("Кластеры (D1)", value=tdata.get("show_clusters_d1", False), key=f"clu_d1_{ticker}")
+        tdata["show_clusters_d1"] = show_clusters_d1
+
+    # Ряд 2: Диапазон кластеров (W и D1)
     row2 = st.columns(2)
     with row2[0]:
         show_custom_clusters_w = st.toggle("Диапазон кластеров (W)", value=tdata.get("show_custom_clusters_w", False), key=f"clu_custom_w_{ticker}")
@@ -164,46 +170,56 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     with row2[1]:
         show_custom_clusters_d1 = st.toggle("Диапазон кластеров (D1)", value=tdata.get("show_custom_clusters_d1", False), key=f"clu_custom_d1_{ticker}")
         tdata["show_custom_clusters_d1"] = show_custom_clusters_d1
-    
+
     # Ряд 3: Шкала дивидендной доходности
     row3 = st.columns(1)
     with row3[0]:
         show_div_scale = st.toggle("Шкала див. доходности", value=tdata.get("show_div_scale", False), key=f"div_scale_{ticker}")
         tdata["show_div_scale"] = show_div_scale
-    
-    clusters_w_data = []
+
     clusters_h1_data = []
+    clusters_d1_data = []
     custom_clusters_w_data = []
     custom_clusters_d1_data = []
-    
-    if show_clusters_w or show_clusters_h1 or show_custom_clusters_w or show_custom_clusters_d1:
+
+    if show_clusters_h1 or show_clusters_d1 or show_custom_clusters_w or show_custom_clusters_d1:
         overlap_pct = st.slider("Порог отсечения кластеров", 10, 100, tdata.get("cluster_threshold", 50), 5, key=f"clu_bins_{ticker}")
         tdata["cluster_threshold"] = int(overlap_pct)
-        
-        # Кластеры по зигзагу D1 (последние 4 точки)
-        if show_clusters_w or show_clusters_h1:
+
+        # Кластеры H1 (красные) и D1 (зелёные) по зигзагу D1
+        if show_clusters_h1 or show_clusters_d1:
             d1_zig = tdata["charts"]["D1"].get("zigzag", [])
             if len(d1_zig) >= 4:
                 last_4 = d1_zig[-4:]
                 t_start = pd.to_datetime(last_4[0][0])
                 t_end = pd.to_datetime(last_4[-1][0])
                 days_needed = min((datetime.now() - t_start).days + 10, 730)
-                df_h1 = fetch_moex_candles(ticker, interval=60, days_back=days_needed)
-                if not df_h1.empty:
-                    all_colors = get_volume_colors(df_h1, "H1")
-                    mask = (df_h1.index >= t_start) & (df_h1.index <= t_end)
-                    df_slice = df_h1[mask]
-                    colors_slice = np.array(all_colors)[mask]
-                    if not df_slice.empty:
-                        clusters_data = calculate_volume_profile(df_slice, tf_name="H1", threshold_pct=overlap_pct, colors=colors_slice)
-                        if show_clusters_w:
-                            clusters_w_data = clusters_data
-                        if show_clusters_h1:
-                            clusters_h1_data = clusters_data
+
+                # H1-кластеры (красные)
+                if show_clusters_h1:
+                    df_h1 = fetch_moex_candles(ticker, interval=60, days_back=days_needed)
+                    if not df_h1.empty:
+                        all_colors = get_volume_colors(df_h1, "H1")
+                        mask = (df_h1.index >= t_start) & (df_h1.index <= t_end)
+                        df_slice = df_h1[mask]
+                        colors_slice = np.array(all_colors)[mask]
+                        if not df_slice.empty:
+                            clusters_h1_data = calculate_volume_profile(df_slice, tf_name="H1", threshold_pct=overlap_pct, colors=colors_slice)
+
+                # D1-кластеры (зелёные)
+                if show_clusters_d1:
+                    df_d1 = fetch_moex_candles(ticker, interval=24, days_back=days_needed)
+                    if not df_d1.empty:
+                        all_colors = get_volume_colors(df_d1, "D1")
+                        mask = (df_d1.index >= t_start) & (df_d1.index <= t_end)
+                        df_slice = df_d1[mask]
+                        colors_slice = np.array(all_colors)[mask]
+                        if not df_slice.empty:
+                            clusters_d1_data = calculate_volume_profile(df_slice, tf_name="D1", threshold_pct=overlap_pct, colors=colors_slice)
             else:
                 st.caption("Нарисуйте зигзаг на D1 (минимум 4 точки) для расчета кластеров.")
-        
-        # Диапазон кластеров W
+
+        # Диапазон кластеров W (голубые)
         if show_custom_clusters_w:
             cr_pts = tdata["charts"]["W"].get("cluster_range", [])
             if len(cr_pts) == 2:
@@ -219,8 +235,8 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
                     colors_slice = np.array(all_colors)[mask]
                     if not df_slice.empty:
                         custom_clusters_w_data = calculate_volume_profile(df_slice, tf_name="H1", threshold_pct=overlap_pct, colors=colors_slice)
-        
-        # Диапазон кластеров D1
+
+        # Диапазон кластеров D1 (голубые)
         if show_custom_clusters_d1:
             cr_pts = tdata["charts"]["D1"].get("cluster_range", [])
             if len(cr_pts) == 2:
@@ -236,24 +252,25 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
                     colors_slice = np.array(all_colors)[mask]
                     if not df_slice.empty:
                         custom_clusters_d1_data = calculate_volume_profile(df_slice, tf_name="H1", threshold_pct=overlap_pct, colors=colors_slice)
-    
+
     chart_tabs = st.tabs([cfg["label"] for cfg in INTERVALS.values()])
     for tab, (tf_name, cfg) in zip(chart_tabs, INTERVALS.items()):
         with tab:
             _render_tf_chart(
                 ticker, tf_name, cfg, inst, tdata, mobile,
                 old_tvh_line, new_avg_line, buy_level, sell_level,
-                clusters_w_data, clusters_h1_data,
+                clusters_h1_data, clusters_d1_data,
                 custom_clusters_w_data, custom_clusters_d1_data,
                 show_div_scale=show_div_scale,
                 div_12m=div_12m,
             )
     state.autosave()
 
+
 def _render_tf_chart(
     ticker, tf_name, cfg, inst, tdata, mobile,
     old_tvh, new_avg, buy_level, sell_level,
-    clusters_w_data, clusters_h1_data,
+    clusters_h1_data, clusters_d1_data,
     custom_clusters_w_data, custom_clusters_d1_data,
     show_div_scale=False, div_12m=0.0
 ):
@@ -264,9 +281,9 @@ def _render_tf_chart(
         available_tools = ["channel", "zigzag", "fib_d1", "cluster_range"]
     else:
         available_tools = ["zigzag", "fib_h1"]
-    
+
     tool_labels = {"cluster_range": "Диапазон кластеров"}
-    
+
     c1, c2 = st.columns([1, 1])
     with c1:
         tool = seg("Инструмент", available_tools, key=f"tool_{ticker}_{tf_name}", default=available_tools[0], fmt=lambda x: tool_labels.get(x, TOOLS.get(x, x))) or available_tools[0]
@@ -278,17 +295,17 @@ def _render_tf_chart(
         chart_data["show_position"] = bool(show_position)
         show_info = cc2.toggle("Информация", value=chart_data.get("show_info", True), key=f"info_{ticker}_{tf_name}")
         chart_data["show_info"] = bool(show_info)
-    
+
     if tf_name == "W":
         target_tool = tool if tool in ["channel", "cluster_range"] else "fib"
     elif tf_name == "D1":
         target_tool = tool if tool in ["channel", "zigzag", "cluster_range"] else "fib"
     else:
         target_tool = "zigzag" if tool == "zigzag" else "fib"
-    
+
     if target_tool not in chart_data:
         chart_data[target_tool] = []
-    
+
     b1, b2 = st.columns(2)
     if b1.button("Отменить", key=f"undo_{ticker}_{tf_name}", use_container_width=True):
         if chart_data.get(target_tool):
@@ -299,21 +316,21 @@ def _render_tf_chart(
         chart_data[target_tool] = []
         state.autosave(force=True)
         st.rerun()
-    
+
     df = fetch_moex_candles(ticker, cfg["interval"], cfg["days_back"])
     if df.empty:
         st.warning("Нет данных MOEX.")
         return
-    
+
     w_ch = tdata["charts"]["W"].get("channel", [])
     d1_zig = tdata["charts"]["D1"].get("zigzag", [])
-    
+
     zoom_start = None
     if tf_name == "D1" and len(w_ch) == 3:
         zoom_start = w_ch[2][0]
     elif tf_name == "H1" and len(d1_zig) >= 4:
         zoom_start = d1_zig[-4][0]
-    
+
     default_bars = 200
     if zoom_start:
         try:
@@ -324,18 +341,18 @@ def _render_tf_chart(
             view = df.tail(default_bars).copy()
     else:
         view = df.tail(default_bars).copy()
-    
+
     chart_key = f"chart_{ticker}_{tf_name}"
     click = charts.capture_click(chart_key)
     pts = chart_data.get(target_tool, [])
-    
+
     if click:
         x, y = click
         y = float(inst.round_price(y))
         bar = view.iloc[view.index.get_indexer([pd.to_datetime(x)], method='nearest')[0]]
         new_pts = pts.copy()
         max_pts = 3 if tool == "channel" else (2 if tool in ["fib_w", "fib_d1", "fib_h1", "cluster_range"] else None)
-        
+
         if max_pts is None or len(new_pts) < max_pts:
             if tool == "channel":
                 if len(new_pts) == 0:
@@ -352,20 +369,14 @@ def _render_tf_chart(
                             y0_float = float(y)
                         is_up = y > y0_float
                         if is_up:
-                            y_start = float(view.loc[t_start, 'Low'])
-                            y_end = float(view.loc[t_end, 'Low'])
+                            y_start, y_end = float(view.loc[t_start, 'Low']), float(view.loc[t_end, 'Low'])
                             t_mid = view_period['High'].idxmax()
                             y_mid = float(view_period.loc[t_mid, 'High'])
                         else:
-                            y_start = float(view.loc[t_start, 'High'])
-                            y_end = float(view.loc[t_end, 'High'])
+                            y_start, y_end = float(view.loc[t_start, 'High']), float(view.loc[t_end, 'High'])
                             t_mid = view_period['Low'].idxmin()
                             y_mid = float(view_period.loc[t_mid, 'Low'])
-                        new_pts = [
-                            [str(t_start), float(y_start)],
-                            [str(t_mid), float(y_mid)],
-                            [str(t_end), float(y_end)]
-                        ]
+                        new_pts = [[str(t_start), float(y_start)], [str(t_mid), float(y_mid)], [str(t_end), float(y_end)]]
             elif tool == "cluster_range":
                 if len(new_pts) == 0:
                     new_pts.append([str(bar.name), float(bar['Low'])])
@@ -377,10 +388,7 @@ def _render_tf_chart(
                         last_y = float(new_pts[-1][1])
                     except (ValueError, TypeError):
                         last_y = 0.0
-                    new_pts[-1] = [
-                        str(bar.name),
-                        float(bar['Low']) if last_y == bar['High'] else float(bar['High'])
-                    ]
+                    new_pts[-1] = [str(bar.name), float(bar['Low']) if last_y == bar['High'] else float(bar['High'])]
                 elif not new_pts:
                     current_price = float(view.iloc[-1]['Close'])
                     snapped_y = float(bar['Low']) if (float(bar['High']) + float(bar['Low'])) / 2 < current_price else float(bar['High'])
@@ -402,10 +410,7 @@ def _render_tf_chart(
                     new_pts.append([str(bar.name), float(snapped_y)])
             else:
                 if len(new_pts) == 0:
-                    new_pts.append([
-                        str(bar.name),
-                        float(bar['High']) if abs(y - float(bar['High'])) < abs(y - float(bar['Low'])) else float(bar['Low'])
-                    ])
+                    new_pts.append([str(bar.name), float(bar['High']) if abs(y - float(bar['High'])) < abs(y - float(bar['Low'])) else float(bar['Low'])])
                 elif len(new_pts) == 1:
                     try:
                         y0_float = float(new_pts[0][1])
@@ -417,12 +422,12 @@ def _render_tf_chart(
                     else:
                         new_pts[0] = [new_pts[0][0], float(view.loc[pd.to_datetime(new_pts[0][0]), 'High'])]
                         new_pts.append([str(bar.name), float(bar['Low'])])
-        
+
         if new_pts != pts:
             chart_data[target_tool] = new_pts
             state.autosave(force=True)
             st.rerun()
-    
+
     # Сборка данных для отрисовки
     w_ch_s = tdata["charts"]["W"].get("channel", [])
     w_fib_s = tdata["charts"]["W"].get("fib", [])
@@ -433,7 +438,7 @@ def _render_tf_chart(
     d1_cr_s = tdata["charts"]["D1"].get("cluster_range", [])
     h1_zig_s = tdata["charts"]["H1"].get("zigzag", [])
     h1_fib_s = tdata["charts"]["H1"].get("fib", [])
-    
+
     if tf_name == "W":
         w_ch_s = snap_points(w_ch_s, view)
         w_fib_s = snap_points(w_fib_s, view)
@@ -446,34 +451,36 @@ def _render_tf_chart(
     elif tf_name == "H1":
         h1_zig_s = snap_points(h1_zig_s, view)
         h1_fib_s = snap_points(h1_fib_s, view)
-    
-    fig = charts.build_figure(
-        view, tf_name=tf_name,
-        title=f"{ticker} — {tf_name}",
-        decimals=inst.decimals, mobile=mobile, show_info=show_info
-    )
-    
+
+    fig = charts.build_figure(view, tf_name=tf_name, title=f"{ticker} — {tf_name}", decimals=inst.decimals, mobile=mobile, show_info=show_info)
+
     time_buffer = pd.Timedelta(days=10) if tf_name in ["D1", "W"] else pd.Timedelta(hours=12)
     x_left = view.index[0]
     x_right = view.index[-1] + time_buffer
-    
+
     # Отрисовка кластеров со строгой цветовой схемой
-    if clusters_w_data:
-        charts.draw_clusters(fig, clusters_w_data, x_left, x_right, color="blue")
     if clusters_h1_data:
         charts.draw_clusters(fig, clusters_h1_data, x_left, x_right, color="red")
+    if clusters_d1_data:
+        charts.draw_clusters(fig, clusters_d1_data, x_left, x_right, color="green")
     if custom_clusters_w_data:
         charts.draw_clusters(fig, custom_clusters_w_data, x_left, x_right, color="cyan")
     if custom_clusters_d1_data:
         charts.draw_clusters(fig, custom_clusters_d1_data, x_left, x_right, color="cyan")
-    
+
+    # Шкала дивидендной доходности
+    if show_div_scale:
+        charts.draw_div_yield_scale(fig, div_12m, inst.price, 14.0, 0.0, x_left, x_right, view)
+
     if show_tools:
+        # Отрисовка W
         if w_ch_s:
             charts.draw_channel(fig, w_ch_s, x_right, color="purple")
         if w_fib_s:
             charts.draw_fib(fig, w_fib_s, x_left, x_right, "purple", "0.5 W")
         if w_cr_s and len(w_cr_s) == 2:
             charts.draw_zigzag(fig, w_cr_s, "#00BCD4", "Диапазон W")
+        # Отрисовка D1
         if d1_ch_s:
             charts.draw_channel(fig, d1_ch_s, x_right, color="blue")
         if d1_zig_s:
@@ -482,23 +489,14 @@ def _render_tf_chart(
             charts.draw_fib(fig, d1_fib_s, x_left, x_right, "blue", "0.5 D1")
         if d1_cr_s and len(d1_cr_s) == 2:
             charts.draw_zigzag(fig, d1_cr_s, "#00BCD4", "Диапазон D1")
+        # Отрисовка H1
         if h1_zig_s and tf_name in ["D1", "H1"]:
             charts.draw_zigzag(fig, h1_zig_s, "#ef5350", "Зигзаг (H1)")
         if h1_fib_s and tf_name == "H1":
             charts.draw_fib(fig, h1_fib_s, x_left, x_right, "green", "0.5 H1")
-    
+
     if show_position:
-        charts.draw_trade_visuals(
-            fig, old_tvh, new_avg, buy_level, sell_level,
-            x_left, x_right, inst.decimals
-        )
-    
-    st.plotly_chart(
-        fig, use_container_width=True, key=chart_key,
-        on_select="rerun", selection_mode="points",
-        config=charts.PLOT_CONFIG
-    )
-    st.caption(
-        f"Диапазон отображения: {view.index[0].strftime('%d.%m.%Y %H:%M')} – "
-        f"{view.index[-1].strftime('%d.%m.%Y %H:%M')} · Баров: {len(view)}"
-    )
+        charts.draw_trade_visuals(fig, old_tvh, new_avg, buy_level, sell_level, x_left, x_right, inst.decimals)
+
+    st.plotly_chart(fig, use_container_width=True, key=chart_key, on_select="rerun", selection_mode="points", config=charts.PLOT_CONFIG)
+    st.caption(f"Диапазон отображения: {view.index[0].strftime('%d.%m.%Y %H:%M')} – {view.index[-1].strftime('%d.%m.%Y %H:%M')} · Баров: {len(view)}")
