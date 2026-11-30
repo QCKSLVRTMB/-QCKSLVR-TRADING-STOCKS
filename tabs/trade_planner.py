@@ -267,6 +267,7 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
         if "Сумма" in edited.columns:
             edited["Сумма"] = edited["Цена"] * edited["Лотов"] * lot_size
 
+        # Сохраняем только новые (не locked) сделки
         tdata["entries"] = []
         for _, r in edited.iterrows():
             if r.get("Lock") is True:
@@ -287,7 +288,9 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
             })
             has_new_entries = True
 
-        calc_df = edited.dropna(subset=["Цена", "Лотов"]).copy()
+        # КЛЮЧЕВОЕ ИСПРАВЛЕНИЕ: исключаем locked строки из расчёта
+        # locked строки — это исходная позиция из портфеля, её нельзя считать новой покупкой
+        calc_df = edited[edited.get("Lock", False) != True].dropna(subset=["Цена", "Лотов"]).copy()
         calc_df["Цена"] = pd.to_numeric(calc_df["Цена"], errors="coerce")
         calc_df["Лотов"] = pd.to_numeric(calc_df["Лотов"], errors="coerce")
         calc_df = calc_df.dropna(subset=["Цена", "Лотов"])
