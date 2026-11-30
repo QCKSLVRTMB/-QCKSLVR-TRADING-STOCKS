@@ -1,5 +1,4 @@
 from __future__ import annotations
-import math
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -69,13 +68,16 @@ def draw_zigzag(fig, pts, color, name):
         return
     fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines+markers", line=dict(color=color, width=3), marker=dict(size=8, color=color), name=name), row=1, col=1)
 
-def draw_clusters(fig, clusters, x_left, x_right, color="orange"):
+def draw_clusters(fig, clusters, x_left, x_right, color="blue"):
+    # Строгая цветовая схема: W=синий, H1=красный, диапазон=голубой
     if color == "blue":
         base = "rgba(33,150,243,"
-    elif color == "green":
-        base = "rgba(76,175,80,"
+    elif color == "red":
+        base = "rgba(239,83,80,"
+    elif color == "cyan":
+        base = "rgba(0,188,212,"
     else:
-        base = "rgba(251,140,0,"
+        base = "rgba(33,150,243,"
     _add_shapes(fig, [_rect(x_left, x_right, cl["low"], cl["high"], f"{base}{cl['opacity']:.2f})") for cl in clusters])
 
 def draw_trade_visuals(fig, tvh, new_avg, buy_level, sell_level, x_left, x_right, decimals):
@@ -94,76 +96,6 @@ def draw_trade_visuals(fig, tvh, new_avg, buy_level, sell_level, x_left, x_right
         shapes.append(_sh(x_left, sell_level, x_right, sell_level, "pink", dash="dash", width=2))
         annots.append(dict(xref="x", yref="y", x=x_right, y=sell_level, text=f"Уровень продаж: {sell_level:,.{decimals}f}", showarrow=False, xanchor="right", bgcolor="rgba(233, 30, 99, 0.9)", font=dict(color="white", size=10)))
     _add_shapes(fig, shapes)
-    _add_annots(fig, annots)
-
-def draw_div_yield_scale(fig, div_12m, current_price, cb_rate, index_div_yield, x_left, x_right, view):
-    """Рисует шкалу дивидендной доходности слева от графика (только плашки, без линий).
-    Диапазон: от min до max цены видимой области, шаг 0.25%.
-    Аннотации закреплены через xref="paper", x=0, xanchor="right".
-    """
-    if not div_12m or div_12m <= 0 or current_price <= 0:
-        return
-    if view is None or view.empty:
-        return
-
-    min_price = float(view["Low"].min())
-    max_price = float(view["High"].max())
-    if min_price <= 0 or max_price <= 0 or max_price <= min_price:
-        return
-
-    max_yield = div_12m / min_price * 100
-    min_yield = div_12m / max_price * 100
-
-    step = 0.25
-    start_yield = math.floor(min_yield / step) * step
-    end_yield = math.ceil(max_yield / step) * step
-
-    yields = []
-    y = start_yield
-    while y <= end_yield + 1e-9:
-        yields.append(round(y, 2))
-        y += step
-
-    if not yields:
-        return
-
-    annots = []
-
-    for yield_pct in yields:
-        price_at_yield = div_12m / (yield_pct / 100)
-        if price_at_yield <= 0:
-            continue
-
-        is_cb = abs(yield_pct - cb_rate) < 0.01
-        is_index = index_div_yield > 0 and abs(yield_pct - index_div_yield) < 0.01
-
-        if is_cb:
-            label = f"ЦБ {yield_pct:.2f}%"
-            bgcolor = "rgba(211, 47, 47, 0.9)"
-            font_size = 10
-        elif is_index:
-            label = f"Инд.ст.див {yield_pct:.2f}%"
-            bgcolor = "rgba(25, 118, 210, 0.9)"
-            font_size = 10
-        else:
-            label = f"{yield_pct:.2f}%"
-            bgcolor = "rgba(120, 120, 120, 0.75)"
-            font_size = 8
-
-        annots.append(dict(
-            xref="paper", yref="y", x=0, y=price_at_yield,
-            text=label, showarrow=False, xanchor="right",
-            bgcolor=bgcolor, font=dict(color="white", size=font_size)
-        ))
-
-    current_yield = div_12m / current_price * 100
-    annots.append(dict(
-        xref="paper", yref="y", x=0, y=current_price,
-        text=f"Цена: {current_yield:.2f}%",
-        showarrow=False, xanchor="right",
-        bgcolor="rgba(76, 175, 80, 0.9)", font=dict(color="white", size=10)
-    ))
-
     _add_annots(fig, annots)
 
 def build_figure(df, *, tf_name, title, decimals, mobile, show_info=True):
@@ -185,24 +117,13 @@ def build_figure(df, *, tf_name, title, decimals, mobile, show_info=True):
     if "Volume" in df.columns:
         colors = get_volume_colors(df, tf_name, sensitivity=3.0)
         fig.add_trace(go.Bar(x=df.index.to_numpy(), y=df["Volume"].to_numpy(), marker_color=colors, name="Объем", hoverinfo="skip"), row=2, col=1)
-    
-    # ИЗМЕНЕНО: границы сессий по таймфреймам
-    breaks = []
-    if tf_name == "H1":
-        # Торговая сессия MOEX: 10:00-18:40 МСК = 7:00-15:40 UTC
-        # Пропуск ночного времени (15:40-7:00 UTC) и выходных
-        breaks.append(dict(bounds=[15.667, 7], pattern="hour"))  # 15:40 = 15.667 часов
-        breaks.append(dict(bounds=["sat", "mon"]))
-    elif tf_name == "D1":
-        # Торговая неделя: понедельник-пятница
-        breaks.append(dict(bounds=["sat", "mon"]))
-    # Для W rangebreaks не нужны — бары уже недельные
-    
+    breaks = [dict(bounds=["sat", "mon"])]
+    if tf_name != "D1" and tf_name != "W": breaks.append(dict(bounds=[23.833, 7], pattern="hour"))
     time_buffer = pd.Timedelta(days=10) if tf_name in ["D1", "W"] else (pd.Timedelta(hours=12) if tf_name == "H1" else pd.Timedelta(hours=2))
     fig.update_xaxes(rangeslider_visible=False, rangebreaks=breaks, range=[df.index[0] - pd.Timedelta(hours=4), df.index[-1] + time_buffer], showgrid=True, gridcolor="lightgray", showspikes=True, spikemode="across", spikesnap="cursor", spikecolor="black", spikethickness=1, spikedash="dot")
     fig.update_yaxes(side="right", tickformat=f".{decimals}f", showgrid=True, gridcolor="lightgray", showspikes=True, spikemode="across", spikesnap="cursor", spikecolor="black", spikethickness=1, spikedash="dot", row=1, col=1)
     fig.update_yaxes(side="right", showgrid=True, gridcolor="lightgray", row=2, col=1)
-    fig.update_layout(title=title, height=900 if mobile else 800, margin=dict(l=80, r=10, t=50, b=50), plot_bgcolor="white", paper_bgcolor="white", showlegend=False, hovermode="closest", hoverlabel=hoverlabel, dragmode="pan")
+    fig.update_layout(title=title, height=900 if mobile else 800, margin=dict(l=10, r=10, t=50, b=50), plot_bgcolor="white", paper_bgcolor="white", showlegend=False, hovermode="closest", hoverlabel=hoverlabel, dragmode="pan")
     return fig
 
 PLOT_CONFIG = {"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["select2d", "lasso2d", "autoScale2d"], "doubleClick": "reset"}
