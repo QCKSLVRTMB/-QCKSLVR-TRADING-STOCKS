@@ -45,7 +45,8 @@ def draw_channel(fig, pts, x_right, color="blue"):
         _sh(x_a, y_a + off, x_right, y_c_ext + off, color, width=2),
     ]
     _add_shapes(fig, shapes)
-    fillcolor = "rgba(123,31,162,0.08)" if color == "purple" else "rgba(25,118,210,0.08)"
+    fill_map = {"purple": "rgba(123,31,162,0.08)", "green": "rgba(38,166,154,0.08)", "red": "rgba(239,83,80,0.08)"}
+    fillcolor = fill_map.get(color, "rgba(25,118,210,0.08)")
     fig.add_trace(go.Scatter(x=[x_a, x_right, x_right, x_a], y=[y_a, y_c_ext, y_c_ext + off, y_a + off], fill="toself", fillcolor=fillcolor, line=dict(width=0), hoverinfo="skip", showlegend=False), row=1, col=1)
     fig.add_trace(go.Scatter(x=[x_a, _ts(t_b), x_c], y=[y_a, y_b, y_c], mode='markers+text', marker=dict(color=color, size=10), text=["A", "B", "C"], textposition="top center", showlegend=False), row=1, col=1)
 
@@ -70,7 +71,15 @@ def draw_zigzag(fig, pts, color, name):
     fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines+markers", line=dict(color=color, width=3), marker=dict(size=8, color=color), name=name), row=1, col=1)
 
 def draw_clusters(fig, clusters, x_left, x_right, color="orange"):
-    base = "rgba(33,150,243," if color == "blue" else "rgba(251,140,0,"
+    """Отрисовка кластеров с поддержкой цветов: orange, blue, green, red, purple."""
+    color_map = {
+        "orange": "rgba(251,140,0,",
+        "blue":   "rgba(33,150,243,",
+        "green":  "rgba(38,166,154,",
+        "red":    "rgba(239,83,80,",
+        "purple": "rgba(123,31,162,",
+    }
+    base = color_map.get(color, color_map["orange"])
     _add_shapes(fig, [_rect(x_left, x_right, cl["low"], cl["high"], f"{base}{cl['opacity']:.2f})") for cl in clusters])
 
 def draw_trade_visuals(fig, tvh, new_avg, buy_level, sell_level, x_left, x_right, decimals):
