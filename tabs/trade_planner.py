@@ -2,6 +2,7 @@ from __future__ import annotations
 import pandas as pd
 import numpy as np
 import streamlit as st
+import streamlit.components.v1 as components
 import math
 from datetime import datetime
 from core import charts, state
@@ -61,49 +62,88 @@ def snap_points(pts, df):
 
 
 def render_metrics_table(title, rows):
-    """Рендерит таблицу метрик с подсказками.
+    """Рендерит таблицу метрик через st.components.v1.html() для гарантированного отображения.
     
     rows: список кортежей (label, value, tooltip, color_class)
     color_class: 'ok', 'warn', 'bad', 'neutral'
     """
     html = f"""
-    <div style="margin-bottom: 1.5rem;">
-        <h3 style="font-size: 1.1rem; font-weight: 600; margin-bottom: 0.5rem; color: #0f172a;">{title}</h3>
-        <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+    <!DOCTYPE html>
+    <html>
+    <head>
+    <style>
+        body {{
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            padding: 8px 0;
+            background: transparent;
+        }}
+        h3 {{
+            font-size: 16px;
+            font-weight: 600;
+            margin: 0 0 8px 0;
+            color: #0f172a;
+        }}
+        table {{
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 14px;
+        }}
+        th {{
+            text-align: left;
+            padding: 8px 12px;
+            color: #64748b;
+            font-weight: 500;
+            border-bottom: 2px solid #e2e8f0;
+        }}
+        th:last-child {{
+            text-align: right;
+        }}
+        td {{
+            padding: 10px 12px;
+            border-bottom: 1px solid #f1f5f9;
+            color: #334155;
+        }}
+        td:last-child {{
+            text-align: right;
+            font-weight: 600;
+        }}
+        .val-ok {{ color: #16a34a; }}
+        .val-warn {{ color: #d97706; }}
+        .val-bad {{ color: #dc2626; }}
+        .val-neutral {{ color: #0f172a; }}
+    </style>
+    </head>
+    <body>
+        <h3>{title}</h3>
+        <table>
             <thead>
-                <tr style="border-bottom: 2px solid #e2e8f0;">
-                    <th style="text-align: left; padding: 8px 12px; color: #64748b; font-weight: 500;">Параметр</th>
-                    <th style="text-align: right; padding: 8px 12px; color: #64748b; font-weight: 500;">Значение</th>
+                <tr>
+                    <th>Параметр</th>
+                    <th>Значение</th>
                 </tr>
             </thead>
             <tbody>
     """
     
     for label, value, tooltip, color_class in rows:
-        # Цветовое выделение
-        if color_class == "ok":
-            val_style = "color: #16a34a; font-weight: 600;"
-        elif color_class == "warn":
-            val_style = "color: #d97706; font-weight: 600;"
-        elif color_class == "bad":
-            val_style = "color: #dc2626; font-weight: 600;"
-        else:
-            val_style = "color: #0f172a; font-weight: 600;"
-        
         html += f"""
-                <tr style="border-bottom: 1px solid #f1f5f9;">
-                    <td style="padding: 10px 12px; color: #334155;" title="{tooltip}">{label}</td>
-                    <td style="text-align: right; padding: 10px 12px; {val_style}" title="{tooltip}">{value}</td>
+                <tr title="{tooltip}">
+                    <td>{label}</td>
+                    <td class="val-{color_class}">{value}</td>
                 </tr>
         """
     
     html += """
             </tbody>
         </table>
-    </div>
+    </body>
+    </html>
     """
     
-    st.markdown(html, unsafe_allow_html=True)
+    # Вычисляем высоту: заголовок + строки
+    height = 60 + len(rows) * 42
+    components.html(html, height=height, scrolling=False)
 
 
 def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
@@ -211,7 +251,7 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     # ============================================================
     if port_item:
         portfolio_rows = [
-            ("Лотов", f"{current_lots}", f"Текущее количество лотов в портфеле", "neutral"),
+            ("Лотов", f"{current_lots}", "Текущее количество лотов в портфеле", "neutral"),
             ("ТВХ", f"{fmt_ru(current_tvh)} ₽", "Средневзвешенная цена покупки", "neutral"),
             ("Стоимость", f"{fmt_ru(current_value, 0)} ₽", "Текущая рыночная стоимость позиции", "neutral"),
             ("P/L", f"{fmt_ru(pl_rub, 0)} ₽ ({pl_pct:+.2f}%)", "Курсовая прибыль/убыток", "ok" if pl_rub > 0 else "bad" if pl_rub < 0 else "neutral"),
@@ -242,7 +282,7 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
         ("Планируемая сумма", f"{fmt_ru(planned_amount, 0)} ₽", "Базовая сумма из таблицы ребалансировки", "neutral"),
         ("Коэфф. (див/цб)", f"{coefficient:.2f}", f"Коэффициент корректировки: див.доходность / ставка ЦБ ({div_yield_tvh:.2f}% / {cb_rate:.2f}%)", "ok" if coefficient >= 1.0 else "warn" if coefficient >= 0.7 else "bad"),
         ("Скорр. сумма", f"{fmt_ru(adjusted_amount, 0)} ₽", f"Планируемая сумма × коэффициент = {fmt_ru(planned_amount, 0)} × {coefficient:.2f}", "neutral"),
-        ("Целевые лоты", f"{target_lots}", f"Количество лотов по скорректированной сумме и текущей цене", "neutral"),
+        ("Целевые лоты", f"{target_lots}", "Количество лотов по скорректированной сумме и текущей цене", "neutral"),
         ("Загруженность", f"{load_pct:.0f}%", load_tooltip, load_color),
         ("Действия", action_str, f"Рекомендация: {'докупить' if action_lots > 0 else 'сократить' if action_lots < 0 else 'удерживать'} позицию", action_color),
     ]
