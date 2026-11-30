@@ -45,8 +45,7 @@ def draw_channel(fig, pts, x_right, color="blue"):
         _sh(x_a, y_a + off, x_right, y_c_ext + off, color, width=2),
     ]
     _add_shapes(fig, shapes)
-    fill_map = {"purple": "rgba(123,31,162,0.08)", "green": "rgba(38,166,154,0.08)", "red": "rgba(239,83,80,0.08)"}
-    fillcolor = fill_map.get(color, "rgba(25,118,210,0.08)")
+    fillcolor = "rgba(123,31,162,0.08)" if color == "purple" else "rgba(25,118,210,0.08)"
     fig.add_trace(go.Scatter(x=[x_a, x_right, x_right, x_a], y=[y_a, y_c_ext, y_c_ext + off, y_a + off], fill="toself", fillcolor=fillcolor, line=dict(width=0), hoverinfo="skip", showlegend=False), row=1, col=1)
     fig.add_trace(go.Scatter(x=[x_a, _ts(t_b), x_c], y=[y_a, y_b, y_c], mode='markers+text', marker=dict(color=color, size=10), text=["A", "B", "C"], textposition="top center", showlegend=False), row=1, col=1)
 
@@ -71,15 +70,12 @@ def draw_zigzag(fig, pts, color, name):
     fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines+markers", line=dict(color=color, width=3), marker=dict(size=8, color=color), name=name), row=1, col=1)
 
 def draw_clusters(fig, clusters, x_left, x_right, color="orange"):
-    """Отрисовка кластеров с поддержкой цветов: orange, blue, green, red, purple."""
-    color_map = {
-        "orange": "rgba(251,140,0,",
-        "blue":   "rgba(33,150,243,",
-        "green":  "rgba(38,166,154,",
-        "red":    "rgba(239,83,80,",
-        "purple": "rgba(123,31,162,",
-    }
-    base = color_map.get(color, color_map["orange"])
+    if color == "blue":
+        base = "rgba(33,150,243,"
+    elif color == "green":
+        base = "rgba(76,175,80,"
+    else:
+        base = "rgba(251,140,0,"
     _add_shapes(fig, [_rect(x_left, x_right, cl["low"], cl["high"], f"{base}{cl['opacity']:.2f})") for cl in clusters])
 
 def draw_trade_visuals(fig, tvh, new_avg, buy_level, sell_level, x_left, x_right, decimals):
@@ -189,13 +185,23 @@ def build_figure(df, *, tf_name, title, decimals, mobile, show_info=True):
     if "Volume" in df.columns:
         colors = get_volume_colors(df, tf_name, sensitivity=3.0)
         fig.add_trace(go.Bar(x=df.index.to_numpy(), y=df["Volume"].to_numpy(), marker_color=colors, name="Объем", hoverinfo="skip"), row=2, col=1)
-    breaks = [dict(bounds=["sat", "mon"])]
-    if tf_name != "D1" and tf_name != "W": breaks.append(dict(bounds=[23.833, 7], pattern="hour"))
+    
+    # ИЗМЕНЕНО: границы сессий по таймфреймам
+    breaks = []
+    if tf_name == "H1":
+        # Торговая сессия MOEX: 10:00-18:40 МСК = 7:00-15:40 UTC
+        # Пропуск ночного времени (15:40-7:00 UTC) и выходных
+        breaks.append(dict(bounds=[15.667, 7], pattern="hour"))  # 15:40 = 15.667 часов
+        breaks.append(dict(bounds=["sat", "mon"]))
+    elif tf_name == "D1":
+        # Торговая неделя: понедельник-пятница
+        breaks.append(dict(bounds=["sat", "mon"]))
+    # Для W rangebreaks не нужны — бары уже недельные
+    
     time_buffer = pd.Timedelta(days=10) if tf_name in ["D1", "W"] else (pd.Timedelta(hours=12) if tf_name == "H1" else pd.Timedelta(hours=2))
     fig.update_xaxes(rangeslider_visible=False, rangebreaks=breaks, range=[df.index[0] - pd.Timedelta(hours=4), df.index[-1] + time_buffer], showgrid=True, gridcolor="lightgray", showspikes=True, spikemode="across", spikesnap="cursor", spikecolor="black", spikethickness=1, spikedash="dot")
     fig.update_yaxes(side="right", tickformat=f".{decimals}f", showgrid=True, gridcolor="lightgray", showspikes=True, spikemode="across", spikesnap="cursor", spikecolor="black", spikethickness=1, spikedash="dot", row=1, col=1)
     fig.update_yaxes(side="right", showgrid=True, gridcolor="lightgray", row=2, col=1)
-    # Увеличен левый отступ для плашек дивидендной шкалы
     fig.update_layout(title=title, height=900 if mobile else 800, margin=dict(l=80, r=10, t=50, b=50), plot_bgcolor="white", paper_bgcolor="white", showlegend=False, hovermode="closest", hoverlabel=hoverlabel, dragmode="pan")
     return fig
 
