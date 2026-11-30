@@ -434,7 +434,7 @@ def _parse_portfolio_any(df_raw: pd.DataFrame, df_stocks: pd.DataFrame) -> tuple
 # ============================================================
 with st.sidebar:
     st.header(APP_TITLE)
-  from core.config import SCHEMA_VERSION
+st.caption(f"Версия схемы: {SCHEMA_VERSION}")
 # ...
 st.caption(f"Версия схемы: {SCHEMA_VERSION}")
     st.divider()
