@@ -60,6 +60,52 @@ def snap_points(pts, df):
     return snapped
 
 
+def render_metrics_table(title, rows):
+    """Рендерит таблицу метрик с подсказками.
+    
+    rows: список кортежей (label, value, tooltip, color_class)
+    color_class: 'ok', 'warn', 'bad', 'neutral'
+    """
+    html = f"""
+    <div style="margin-bottom: 1.5rem;">
+        <h3 style="font-size: 1.1rem; font-weight: 600; margin-bottom: 0.5rem; color: #0f172a;">{title}</h3>
+        <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
+            <thead>
+                <tr style="border-bottom: 2px solid #e2e8f0;">
+                    <th style="text-align: left; padding: 8px 12px; color: #64748b; font-weight: 500;">Параметр</th>
+                    <th style="text-align: right; padding: 8px 12px; color: #64748b; font-weight: 500;">Значение</th>
+                </tr>
+            </thead>
+            <tbody>
+    """
+    
+    for label, value, tooltip, color_class in rows:
+        # Цветовое выделение
+        if color_class == "ok":
+            val_style = "color: #16a34a; font-weight: 600;"
+        elif color_class == "warn":
+            val_style = "color: #d97706; font-weight: 600;"
+        elif color_class == "bad":
+            val_style = "color: #dc2626; font-weight: 600;"
+        else:
+            val_style = "color: #0f172a; font-weight: 600;"
+        
+        html += f"""
+                <tr style="border-bottom: 1px solid #f1f5f9;">
+                    <td style="padding: 10px 12px; color: #334155;" title="{tooltip}">{label}</td>
+                    <td style="text-align: right; padding: 10px 12px; {val_style}" title="{tooltip}">{value}</td>
+                </tr>
+        """
+    
+    html += """
+            </tbody>
+        </table>
+    </div>
+    """
+    
+    st.markdown(html, unsafe_allow_html=True)
+
+
 def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     inst = get_instrument(ticker, df_stocks)
     tdata = state.ticker(ticker)
@@ -70,11 +116,14 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     # ============================================================
     st.subheader(f"{ticker} — {inst.name}")
 
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Цена", f"{fmt_ru(inst.price)} ₽")
-    c2.metric("Лот", f"{inst.lot_size} шт.")
-    c3.metric("Стоимость лота", f"{fmt_ru(inst.lot_value)} ₽")
-    c4.metric("Листинг", f"{inst.list_level} ур.")
+    # Базовые метрики в таблице
+    base_rows = [
+        ("Цена", f"{fmt_ru(inst.price)} ₽", "Текущая рыночная цена акции", "neutral"),
+        ("Лот", f"{inst.lot_size} шт.", "Количество акций в одном лоте", "neutral"),
+        ("Стоимость лота", f"{fmt_ru(inst.lot_value)} ₽", "Стоимость одного лота по текущей цене", "neutral"),
+        ("Листинг", f"{inst.list_level} ур.", "Уровень листинга на бирже (1 — высший)", "neutral"),
+    ]
+    render_metrics_table("Инструмент", base_rows)
 
     # ============================================================
     # 2. ДАННЫЕ ИЗ ПОРТФЕЛЯ И РЕБАЛАНСИРОВКИ
@@ -119,6 +168,8 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     lot_size = inst.lot_size if inst.lot_size > 0 else 1
     current_value = inst.price * current_lots * lot_size
     current_cost = current_tvh * current_lots * lot_size if current_tvh > 0 else 0.0
+    pl_rub = current_value - current_cost if port_item else 0.0
+    pl_pct = (inst.price / current_tvh - 1) * 100 if (current_tvh > 0 and port_item) else 0.0
     div_yield_tvh = (div_12m / current_tvh * 100) if current_tvh > 0 else 0.0
     div_yield_market = (div_12m / inst.price * 100) if inst.price > 0 else 0.0
 
@@ -144,59 +195,58 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     if planned_amount > 0:
         if action_lots > 0:
             action_str = f"Купить {action_lots}"
+            action_color = "ok"
         elif action_lots < 0:
             action_str = f"Продать {abs(action_lots)}"
+            action_color = "bad"
         else:
             action_str = "Держать"
+            action_color = "neutral"
     else:
         action_str = "—"
+        action_color = "neutral"
 
     # ============================================================
     # 3. БЛОК "ПОРТФЕЛЬНАЯ ПОЗИЦИЯ"
     # ============================================================
-    st.markdown("### Портфельная позиция")
-
     if port_item:
-        pl_rub = current_value - current_cost
-        pl_pct = (inst.price / current_tvh - 1) * 100 if current_tvh > 0 else 0.0
-
-        m1, m2, m3, m4, m5 = st.columns(5)
-        m1.metric("Лотов", f"{current_lots}")
-        m2.metric("ТВХ", f"{fmt_ru(current_tvh)} ₽")
-        m3.metric("Стоимость", f"{fmt_ru(current_value, 0)} ₽")
-        m4.metric("P/L", f"{fmt_ru(pl_rub, 0)} ₽", f"{pl_pct:+.2f}%")
-        m5.metric("Див. доходность (ТВХ)", f"{div_yield_tvh:.2f}%")
+        portfolio_rows = [
+            ("Лотов", f"{current_lots}", f"Текущее количество лотов в портфеле", "neutral"),
+            ("ТВХ", f"{fmt_ru(current_tvh)} ₽", "Средневзвешенная цена покупки", "neutral"),
+            ("Стоимость", f"{fmt_ru(current_value, 0)} ₽", "Текущая рыночная стоимость позиции", "neutral"),
+            ("P/L", f"{fmt_ru(pl_rub, 0)} ₽ ({pl_pct:+.2f}%)", "Курсовая прибыль/убыток", "ok" if pl_rub > 0 else "bad" if pl_rub < 0 else "neutral"),
+            ("Див. доходность (ТВХ)", f"{div_yield_tvh:.2f}%", f"Дивидендная доходность по цене покупки", "ok" if div_yield_tvh >= cb_rate else "warn" if div_yield_tvh >= index_div_yield else "bad"),
+        ]
+        render_metrics_table("Портфельная позиция", portfolio_rows)
     else:
         st.info("Позиция не загружена в портфель.")
-        m1, m2, m3, m4, m5 = st.columns(5)
-        m1.metric("Лотов", "0")
-        m2.metric("ТВХ", "—")
-        m3.metric("Стоимость", "0 ₽")
-        m4.metric("P/L", "—")
-        m5.metric("Див. доходность (ТВХ)", "—")
 
     # ============================================================
     # 4. БЛОК "ПЛАН РЕБАЛАНСИРОВКИ"
     # ============================================================
-    st.markdown("### План ребалансировки")
-
-    p1, p2, p3, p4, p5, p6 = st.columns(6)
-    p1.metric("Планируемая сумма", f"{fmt_ru(planned_amount, 0)} ₽")
-    p2.metric("Коэфф. (див/цб)", f"{coefficient:.2f}")
-    p3.metric("Скорр. сумма", f"{fmt_ru(adjusted_amount, 0)} ₽")
-    p4.metric("Целевые лоты", f"{target_lots}")
-    p5.metric("Загруженность", f"{load_pct:.0f}%")
-    p6.metric("Действия", action_str)
-
-    # Цветовая индикация загруженности
+    # Определяем цвет для загруженности
     if load_pct > 120:
-        st.caption("⚠ Позиция перегружена (>120%)")
+        load_color = "bad"
+        load_tooltip = f"Перегружена ({load_pct:.0f}% > 120%)"
     elif load_pct >= 100:
-        st.caption("✓ Норма с запасом (100–120%)")
+        load_color = "warn"
+        load_tooltip = f"Норма с запасом ({load_pct:.0f}%)"
     elif load_pct >= 90:
-        st.caption("✓ Норма (90–100%)")
-    elif load_pct > 0:
-        st.caption("⚡ Недогруз (<90%)")
+        load_color = "ok"
+        load_tooltip = f"Норма ({load_pct:.0f}%)"
+    else:
+        load_color = "neutral"
+        load_tooltip = f"Недогруз ({load_pct:.0f}% < 90%)"
+
+    rebalance_rows = [
+        ("Планируемая сумма", f"{fmt_ru(planned_amount, 0)} ₽", "Базовая сумма из таблицы ребалансировки", "neutral"),
+        ("Коэфф. (див/цб)", f"{coefficient:.2f}", f"Коэффициент корректировки: див.доходность / ставка ЦБ ({div_yield_tvh:.2f}% / {cb_rate:.2f}%)", "ok" if coefficient >= 1.0 else "warn" if coefficient >= 0.7 else "bad"),
+        ("Скорр. сумма", f"{fmt_ru(adjusted_amount, 0)} ₽", f"Планируемая сумма × коэффициент = {fmt_ru(planned_amount, 0)} × {coefficient:.2f}", "neutral"),
+        ("Целевые лоты", f"{target_lots}", f"Количество лотов по скорректированной сумме и текущей цене", "neutral"),
+        ("Загруженность", f"{load_pct:.0f}%", load_tooltip, load_color),
+        ("Действия", action_str, f"Рекомендация: {'докупить' if action_lots > 0 else 'сократить' if action_lots < 0 else 'удерживать'} позицию", action_color),
+    ]
+    render_metrics_table("План ребалансировки", rebalance_rows)
 
     # ============================================================
     # 5. БЛОК "РАСЧЁТ УСРЕДНЕНИЯ (ТВХ)"
@@ -334,7 +384,8 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
             value=float(tdata.get("buy_level") or 0.0),
             step=float(inst.min_step),
             format=f"%.{inst.decimals}f",
-            key=f"buy_{ticker}"
+            key=f"buy_{ticker}",
+            help="Ценовой уровень для размещения заявок на покупку"
         )
         tdata["buy_level"] = float(buy_level) if buy_level > 0 else None
     with c_tp:
@@ -343,7 +394,8 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
             value=float(tdata.get("sell_level") or 0.0),
             step=float(inst.min_step),
             format=f"%.{inst.decimals}f",
-            key=f"sell_{ticker}"
+            key=f"sell_{ticker}",
+            help="Ценовой уровень для размещения заявок на продажу"
         )
         tdata["sell_level"] = float(sell_level) if sell_level > 0 else None
 
@@ -357,21 +409,24 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
         show_clusters_h1 = st.toggle(
             "Кластеры (H1)",
             value=tdata.get("show_clusters_h1", False),
-            key=f"clu_h1_{ticker}"
+            key=f"clu_h1_{ticker}",
+            help="Отобразить кластеры аномальных объёмов на часовом таймфрейме"
         )
         tdata["show_clusters_h1"] = show_clusters_h1
     with c_tog2:
         show_clusters_d1 = st.toggle(
             "Кластеры (D1)",
             value=tdata.get("show_clusters_d1", False),
-            key=f"clu_d1_{ticker}"
+            key=f"clu_d1_{ticker}",
+            help="Отобразить кластеры аномальных объёмов на дневном таймфрейме"
         )
         tdata["show_clusters_d1"] = show_clusters_d1
     with c_tog3:
         show_custom_clusters = st.toggle(
             "Диапазон кластеров (W)",
             value=tdata.get("show_custom_clusters", False),
-            key=f"clu_custom_{ticker}"
+            key=f"clu_custom_{ticker}",
+            help="Отобразить кластеры по пользовательскому диапазону"
         )
         tdata["show_custom_clusters"] = show_custom_clusters
 
@@ -379,7 +434,8 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     show_div_scale = st.toggle(
         "Шкала див. доходности",
         value=tdata.get("show_div_scale", False),
-        key=f"div_scale_{ticker}"
+        key=f"div_scale_{ticker}",
+        help="Отобразить шкалу дивидендной доходности слева от графика"
     )
     tdata["show_div_scale"] = show_div_scale
 
@@ -394,7 +450,8 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
             10, 100,
             tdata.get("cluster_threshold", 50),
             5,
-            key=f"clu_bins_{ticker}"
+            key=f"clu_bins_{ticker}",
+            help="Минимальный процент объёма для отображения кластера"
         )
         tdata["cluster_threshold"] = int(overlap_pct)
 
