@@ -13,6 +13,7 @@ from ui.theme import seg
 
 
 def fmt_ru(v, decimals=2):
+    """Форматирование числа в русском стиле: 11 131,21"""
     if v is None or (isinstance(v, float) and pd.isna(v)):
         return "—"
     try:
@@ -61,6 +62,11 @@ def snap_points(pts, df):
 
 
 def render_metrics_table(title, rows):
+    """Рендерит таблицу метрик через st.components.v1.html().
+    
+    rows: список кортежей (label, value, tooltip, color_class)
+    color_class: 'ok', 'warn', 'bad', 'neutral'
+    """
     html = f"""
     <!DOCTYPE html>
     <html>
@@ -223,8 +229,12 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
             pass
 
     df_entries = pd.DataFrame(rows) if rows else pd.DataFrame(
-        columns=["Цена", "Лотов", "Комментарий", "Lock"]
+        columns=["Цена", "Лотов", "Комментарий", "Lock", "Сумма"]
     )
+
+    # Добавляем столбец "Сумма" = Цена × Лотов × lot_size
+    if not df_entries.empty:
+        df_entries["Сумма"] = df_entries["Цена"] * df_entries["Лотов"] * lot_size
 
     edited = st.data_editor(
         df_entries,
@@ -237,7 +247,10 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
             ),
             "Лотов": st.column_config.NumberColumn(step=1),
             "Комментарий": st.column_config.TextColumn(),
-            "Lock": None
+            "Lock": None,
+            "Сумма": st.column_config.NumberColumn(
+                format=f"%.{inst.decimals}f", disabled=True
+            )
         }
     )
 
@@ -245,10 +258,15 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     new_avg_line = 0.0
     total_buy_lots = 0
     total_sell_lots = 0
+    total_buy_cost = 0.0
     sell_profits = []
     has_new_entries = False
 
     if not edited.empty and "Цена" in edited.columns and "Лотов" in edited.columns:
+        # Пересчитываем сумму после редактирования
+        if "Сумма" in edited.columns:
+            edited["Сумма"] = edited["Цена"] * edited["Лотов"] * lot_size
+
         tdata["entries"] = []
         for _, r in edited.iterrows():
             if r.get("Lock") is True:
@@ -293,7 +311,7 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
                     "profit": profit
                 })
 
-        # Новое ТВХ только по новым покупкам (для отображения в блоке результатов)
+        # Новое ТВХ только по новым покупкам
         if total_buy_lots > 0 and total_buy_cost > 0:
             new_avg_line = total_buy_cost / (total_buy_lots * lot_size)
 
@@ -305,15 +323,13 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
         effective_lots = 0
 
     if has_new_entries and total_buy_lots > 0 and effective_lots > 0:
-        # Новое ТВХ с учётом существующей позиции и новых покупок
-        # Продажи не меняют ТВХ оставшейся позиции (упрощённая модель)
         effective_tvh = (current_cost + total_buy_cost) / (effective_lots * lot_size)
     else:
         effective_tvh = current_tvh
 
     effective_value = inst.price * effective_lots * lot_size
     effective_cost = effective_tvh * effective_lots * lot_size if effective_tvh > 0 else 0.0
-    effective_pl = effective_value - effective_cost if port_item or has_new_entries else 0.0
+    effective_pl = effective_value - effective_cost if (port_item or has_new_entries) else 0.0
     effective_pl_pct = (inst.price / effective_tvh - 1) * 100 if effective_tvh > 0 else 0.0
     effective_div_yield = (div_12m / effective_tvh * 100) if effective_tvh > 0 else 0.0
 
@@ -385,7 +401,7 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
         ("Планируемая сумма", f"{fmt_ru(planned_amount, 0)} ₽", "Базовая сумма из таблицы ребалансировки", "neutral"),
         ("Коэфф. (див/цб)", f"{coefficient:.2f}", f"Коэффициент корректировки: див.доходность / ставка ЦБ ({effective_div_yield:.2f}% / {cb_rate:.2f}%)", "ok" if coefficient >= 1.0 else "warn" if coefficient >= 0.7 else "bad"),
         ("Скорр. сумма", f"{fmt_ru(adjusted_amount, 0)} ₽", f"Планируемая сумма × коэффициент = {fmt_ru(planned_amount, 0)} × {coefficient:.2f}", "neutral"),
-        ("Целевые лоты", f"{target_lots}", f"Количество лотов по скорректированной сумме и текущей цене", "neutral"),
+        ("Целевые лоты", f"{target_lots}", "Количество лотов по скорректированной сумме и текущей цене", "neutral"),
         ("Загруженность", f"{load_pct:.0f}%", load_tooltip, load_color),
         ("Действия", action_str, f"Рекомендация: {'докупить' if action_lots > 0 else 'сократить' if action_lots < 0 else 'удерживать'} позицию", action_color),
     ]
@@ -781,6 +797,7 @@ def _render_tf_chart(
             state.autosave(force=True)
             st.rerun()
 
+    # Сборка данных для отрисовки
     w_ch_s = tdata["charts"]["W"].get("channel", [])
     w_fib_s = tdata["charts"]["W"].get("fib", [])
     w_cr_s = tdata["charts"]["W"].get("cluster_range", [])
@@ -814,6 +831,7 @@ def _render_tf_chart(
     x_left = view.index[0]
     x_right = view.index[-1] + time_buffer
 
+    # Кластеры
     if clusters_h1_data:
         charts.draw_clusters(fig, clusters_h1_data, x_left, x_right, color="red")
     if clusters_d1_data:
@@ -821,6 +839,7 @@ def _render_tf_chart(
     if custom_clusters_data:
         charts.draw_clusters(fig, custom_clusters_data, x_left, x_right, color="blue")
 
+    # Шкала дивидендной доходности
     if show_div_scale:
         charts.draw_div_yield_scale(
             fig, div_12m, inst.price, cb_rate, index_div_yield,
