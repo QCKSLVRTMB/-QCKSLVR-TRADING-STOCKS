@@ -3,7 +3,7 @@ import streamlit as st
 import pandas as pd
 import math
 from core import state
-from core.market import fetch_moex_stocks, fetch_moex_indices, fetch_extreme_close, fetch_many_dividends
+from core.market import fetch_moex_stocks, fetch_moex_indices, fetch_extreme_close, fetch_dividends_dohod
 from core.ranking import calc_ranking
 from core.calc import get_instrument
 
@@ -27,6 +27,30 @@ def fmt_ru(v, decimals=2):
     return f"{v:,.{decimals}f}".replace(",", " ").replace(".", ",")
 
 
+def get_div_12m(ticker: str) -> float:
+    """Единая функция получения дивидендов за 12м с учётом приоритетов.
+    Приоритет: Отладка (overrides) → DSI 12м → future_dividends → dohod.ru
+    """
+    # 1. Overrides (файл "Отладка")
+    overrides = state.g("ticker_overrides", {})
+    if isinstance(overrides, dict) and ticker in overrides and overrides[ticker].get("div_12m"):
+        return float(overrides[ticker]["div_12m"])
+
+    # 2. DSI "всего 12м" (из Источников)
+    div_12m_dsi = state.g("div_12m_from_dsi", {})
+    if isinstance(div_12m_dsi, dict) and ticker in div_12m_dsi:
+        return float(div_12m_dsi[ticker])
+
+    # 3. future_dividends (из листа Дивиденды)
+    future_divs = state.g("future_dividends", {})
+    if isinstance(future_divs, dict) and ticker in future_divs:
+        return float(future_divs[ticker])
+
+    # 4. dohod.ru (последний приоритет)
+    divs_data = fetch_dividends_dohod(ticker)
+    return float(divs_data.get("div_12m", 0.0))
+
+
 def render_rebalance():
     st.subheader("Ребалансировка портфеля")
     st.markdown("Распределение целевого капитала по секторам и активам на основе их рейтинговых баллов.")
@@ -42,12 +66,15 @@ def render_rebalance():
     extreme_date = state.g("extreme_date")
     positions = state.g("portfolio_data", [])
 
+    cb_rate = float(state.g("cb_rate", 14.0))
+    _raw_idx = float(state.g("index_div_yield", 0.0) or 0.0)
+    index_div_yield = _raw_idx * 100 if 0 < _raw_idx < 1.5 else _raw_idx
+
     with st.spinner("Расчет баллов акций..."):
         imoex_ext, _ = fetch_extreme_close("IMOEX", extreme_date, market="index")
         imoex_row = df_indices[df_indices["SECID"] == "IMOEX"]
         imoex_curr = float(imoex_row["CURRENTVALUE"].values[0]) if not imoex_row.empty else 0.0
         w_forms = state.g("w_formations")
-        cb_rate = float(state.g("cb_rate", 14.0))
         df_ranked = calc_ranking(
             df_stocks, w_forms, cb_rate, extreme_date, imoex_ext, imoex_curr,
             portfolio_data=positions,
@@ -220,18 +247,13 @@ def render_rebalance():
             price = float(inst.price) if float(inst.price) > 0 else current_tvh
             lot_size = float(inst.lot_size) if float(inst.lot_size) > 0 else 1.0
 
-            # Дивидендная доходность по ТВХ (если есть позиция) или по рынку
-            div_12m = 0.0
-            div_yield = 0.0
-            divs_data = state.g("future_dividends", {})
-            if isinstance(divs_data, dict):
-                div_12m = divs_data.get(t, 0.0)
-            if not div_12m:
-                div_12m_dsi = state.g("div_12m_from_dsi", {})
-                if isinstance(div_12m_dsi, dict):
-                    div_12m = div_12m_dsi.get(t, 0.0)
+            # ============================================================
+            # ЕДИНАЯ ЛОГИКА ДИВИДЕНДНОЙ ДОХОДНОСТИ (как в portfolio.py)
+            # ============================================================
+            # Получаем div_12m через единую функцию с приоритетами
+            div_12m = get_div_12m(t)
 
-            # Приоритет: ТВХ если есть позиция, иначе рыночная цена
+            # База для расчёта доходности: ТВХ если есть позиция, иначе рыночная цена
             price_for_yield = current_tvh if current_tvh > 0 else price
             div_yield = (div_12m / price_for_yield * 100) if price_for_yield > 0 else 0.0
 
@@ -265,6 +287,7 @@ def render_rebalance():
                 "Название": name_map.get(t, t),
                 "Балл": score,
                 "Планируемая сумма, ₽": planned_amount,
+                "Див. 12м, ₽": div_12m,
                 "Див. доходность, %": div_yield,
                 "Коэфф. (див/цб)": coefficient,
                 "Скорр. сумма, ₽": adjusted_amount,
@@ -299,7 +322,7 @@ def render_rebalance():
         else:
             styles[3] = "background-color: #F44336; color: white; font-weight: bold;"
 
-        # Див. доходность (колонка 5)
+        # Див. доходность — цветная подсветка
         div_yield = row["Див. доходность, %"]
         div_idx = list(row.index).index("Див. доходность, %")
         if div_yield >= cb_rate:
@@ -309,6 +332,16 @@ def render_rebalance():
         else:
             styles[div_idx] = "background-color: #F44336; color: white; font-weight: bold;"
 
+        # Коэффициент — цветная подсветка
+        coeff = row["Коэфф. (див/цб)"]
+        coeff_idx = list(row.index).index("Коэфф. (див/цб)")
+        if coeff >= 1.0:
+            styles[coeff_idx] = "color: #16a34a; font-weight: bold;"
+        elif coeff >= 0.7:
+            styles[coeff_idx] = "color: #d97706; font-weight: bold;"
+        else:
+            styles[coeff_idx] = "color: #dc2626; font-weight: bold;"
+
         act = str(row["Действие"])
         act_idx = list(row.index).index("Действие")
         if "Купить" in act:
@@ -317,14 +350,13 @@ def render_rebalance():
             styles[act_idx] = "background-color: #FFCDD2; color: #B71C1C; font-weight: bold;"
         return styles
 
-    index_div_yield = _normalize_index_div_yield(state.g("index_div_yield", 0.0))
-
     styled_df = (
         df_result.style
         .apply(style_row, axis=1)
         .format({
             "Балл": "{:.0f}",
             "Планируемая сумма, ₽": lambda x: fmt_ru(x, 0),
+            "Див. 12м, ₽": lambda x: fmt_ru(x, 2),
             "Див. доходность, %": "{:.2f}%",
             "Коэфф. (див/цб)": "{:.2f}",
             "Скорр. сумма, ₽": lambda x: fmt_ru(x, 0),
@@ -356,10 +388,3 @@ def render_rebalance():
                 f"После докупки доля кеша снизится. Для возврата к целевому {target_cash_pct:.1f}% "
                 f"потребуется пополнить счет или высвободить средства при росте активов."
             )
-
-
-def _normalize_index_div_yield(raw: float) -> float:
-    raw = float(raw)
-    if 0 < raw < 1.5:
-        return raw * 100
-    return raw
