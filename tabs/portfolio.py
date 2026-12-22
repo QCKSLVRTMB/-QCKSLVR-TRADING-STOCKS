@@ -10,6 +10,7 @@ from core.calc import get_instrument
 
 
 def fmt_ru(v, decimals=2):
+    """Форматирование числа в русском стиле: 11 131,21"""
     if v is None or (isinstance(v, float) and pd.isna(v)):
         return "—"
     try:
@@ -43,7 +44,6 @@ def get_div_12m(ticker: str) -> float:
     return float(divs_data.get("div_12m", 0.0))
 
 
-# Описание режимов для справки
 SCENARIO_DESCRIPTIONS = {
     "cash_only": (
         "Тактическая докупка",
@@ -63,7 +63,6 @@ SCENARIO_DESCRIPTIONS = {
     ),
 }
 
-# Режимы, допускающие продажу
 SELL_ALLOWED = {"stocks_only", "stocks_plus_cash", "full_rebalance"}
 
 
@@ -81,7 +80,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
     tax_rate = float(state.g("tax_rate", 13.0)) / 100.0
     index_div_yield = _normalize_index_div_yield(state.g("index_div_yield", 0.0))
 
-    # Читаем сценарий из глобального состояния (устанавливается на вкладке Ребалансировка)
     rebal_scenario = state.g("rebal_scenario", "cash_only")
     scenario_title, scenario_desc = SCENARIO_DESCRIPTIONS.get(
         rebal_scenario, ("Неизвестный режим", "")
@@ -167,8 +165,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
     if not isinstance(planned_amounts, dict):
         planned_amounts = {}
 
-    overrides = state.g("ticker_overrides", {})
-
     st.caption(
         f"Ставка ЦБ: **{cb_rate:.2f}%** | "
         f"Доходность индекса стаб.див: **{index_div_yield:.2f}%** | "
@@ -235,31 +231,47 @@ def render_portfolio(df_stocks: pd.DataFrame):
 
         share_in_portfolio = (value / total_value * 100) if total_value > 0 else 0.0
 
+        # Коэффициент корректировки
         coefficient = div_yield_tvh / cb_rate if cb_rate > 0 and div_yield_tvh > 0 else 1.0
 
+        # Скорректированная сумма
         adjusted_amount = base_planned * coefficient
 
-        lots_on_planned = 0
-        if base_planned > 0 and price_for_yield > 0:
-            lots_on_planned = int(math.floor(base_planned / (price_for_yield * lot_size)))
+        # Рекомендуемая макс. цена (при которой див.доходность = ставке ЦБ)
+        rec_max_price = (div_12m / cb_rate * 100) if cb_rate > 0 and div_12m > 0 else 0.0
 
-        target_lots = 0
-        if current_price > 0 and adjusted_amount > 0:
-            target_lots = int(math.floor(adjusted_amount / (current_price * lot_size)))
+        # Базовое количество лотов по планируемой сумме и ТВХ
+        lots_on_planned_base = 0
+        if base_planned > 0 and avg_price > 0:
+            lots_on_planned_base = base_planned / (avg_price * lot_size)
 
-        load_pct = (lots / target_lots * 100) if target_lots > 0 else 0.0
+        # Количество лотов относительно доходности (с коэффициентом)
+        lots_by_yield = 0
+        if lots_on_planned_base > 0 and coefficient > 0:
+            lots_by_yield = round(lots_on_planned_base * coefficient)
 
-        # ИСПРАВЛЕНИЕ: проверяем sell_allowed по ключу сценария
+        # Загруженность = факт / (план по ТВХ) * 100
+        load_pct = 0.0
+        if lots_on_planned_base > 0:
+            load_pct = (lots / lots_on_planned_base) * 100
+
+        # Целевые лоты = лоты по доходности (округлённые)
+        target_lots = lots_by_yield
+
+        # Действия = целевые - факт
         action_lots = target_lots - lots
         if base_planned > 0:
             if action_lots > 0:
-                action_str = f"Купить {action_lots}"
+                action_str = str(action_lots)
             elif action_lots < 0 and sell_allowed:
-                action_str = f"Продать {abs(action_lots)}"
+                action_str = str(action_lots)  # отрицательное число
             else:
-                action_str = "Держать"
+                action_str = "0"
         else:
             action_str = "—"
+
+        # Выше/ниже индекса
+        diff_vs_index = div_yield_tvh - index_div_yield if index_div_yield > 0 else div_yield_tvh - cb_rate
 
         total_gross_div += gross_div
         total_net_div += net_div
@@ -267,27 +279,31 @@ def render_portfolio(df_stocks: pd.DataFrame):
         rows.append({
             "Название": inst.name,
             "Тикер": t,
-            "Вид актива": asset_color,
-            "Баллы": ticker_score,
-            "Рыночная цена": current_price,
-            "ТВХ": avg_price,
-            "Лотов": lots,
-            "Вложено, ₽": cost,
-            "Текущая стоимость, ₽": value,
+            "Шаг цены": inst.min_step,
+            "Размер лота": lot_size,
+            "Сектор": str(r.get("Сектор", "Разное")),
+            "План лотов": lots_by_yield,
             "Доля в портфеле, %": share_in_portfolio,
+            "Сумма покупки, ₽": base_planned,
+            "Рекомендуемая макс. цена": rec_max_price,
+            "ТВХ": avg_price,
+            "Инвестировано, ₽": cost,
+            "Факт лотов": lots,
+            "Загруженность, %": load_pct,
+            "Дивиденды за 12 мес., ₽": div_12m,
+            "Див. доходность, %": div_yield_tvh,
+            "Действия": action_str,
+            "Выше/ниже индекса, %": diff_vs_index,
+            "Вид актива": asset_color,
+            "Лотов по доходности": lots_by_yield,
+            "Рыночная цена": current_price,
             "Прибыль или убыток": pl_rub,
             "P/L %": pl_pct,
-            "Дивиденды за 12 мес.": div_12m,
-            "Див. доходность, %": div_yield_tvh,
             "Див брутто": gross_div,
             "Див нетто": net_div,
-            "Планируемая сумма, ₽": base_planned,
             "Коэфф. (див/цб)": coefficient,
             "Скорр. сумма, ₽": adjusted_amount,
-            "Лотов на план. сумму": lots_on_planned,
-            "Целевые лоты": target_lots,
-            "Загруженность, %": load_pct,
-            "Действия": action_str,
+            "Баллы": ticker_score,
         })
 
     df_res = pd.DataFrame(rows)
@@ -311,73 +327,85 @@ def render_portfolio(df_stocks: pd.DataFrame):
     if margin_loan > 0:
         st.warning(
             f"Портфель использует плечо: долг {fmt_ru(margin_loan, 0)} ₽. "
-            f"Стоимость активов {fmt_ru(total_value, 0)} ₽, собственный капитал {fmt_ru(equity, 0)} ₽. "
-            f"В режиме «Тактическая докупка» свободных средств нет — сначала погасите долг."
+            f"Стоимость активов {fmt_ru(total_value, 0)} ₽, собственный капитал {fmt_ru(equity, 0)} ₽."
         )
 
     st.markdown("#### Позиции")
 
     def style_pl(row):
         styles = [""] * len(row)
+        col_idx = {col: i for i, col in enumerate(row.index)}
 
+        # Вид актива
         color = row["Вид актива"]
         if color == "green":
-            styles[2] = "background-color: #4CAF50; color: #4CAF50;"
+            styles[col_idx["Вид актива"]] = "background-color: #4CAF50; color: #4CAF50;"
         elif color == "yellow":
-            styles[2] = "background-color: #FFEB3B; color: #FFEB3B;"
+            styles[col_idx["Вид актива"]] = "background-color: #FFEB3B; color: #FFEB3B;"
         elif color == "orange":
-            styles[2] = "background-color: #FF9800; color: #FF9800;"
+            styles[col_idx["Вид актива"]] = "background-color: #FF9800; color: #FF9800;"
         elif color == "red":
-            styles[2] = "background-color: #F44336; color: #F44336;"
+            styles[col_idx["Вид актива"]] = "background-color: #F44336; color: #F44336;"
 
+        # Баллы
         score = float(row["Баллы"])
         if score >= 700:
-            styles[3] = "background-color: #4CAF50; color: white; font-weight: bold;"
+            styles[col_idx["Баллы"]] = "background-color: #4CAF50; color: white; font-weight: bold;"
         elif score >= 500:
-            styles[3] = "background-color: #FFEB3B; color: black; font-weight: bold;"
+            styles[col_idx["Баллы"]] = "background-color: #FFEB3B; color: black; font-weight: bold;"
         else:
-            styles[3] = "background-color: #F44336; color: white; font-weight: bold;"
+            styles[col_idx["Баллы"]] = "background-color: #F44336; color: white; font-weight: bold;"
 
+        # Прибыль или убыток
         if row["Прибыль или убыток"] > 0:
-            styles[10] = "color: #4CAF50; font-weight: bold;"
-            styles[11] = "color: #4CAF50; font-weight: bold;"
+            styles[col_idx["Прибыль или убыток"]] = "color: #4CAF50; font-weight: bold;"
+            styles[col_idx["P/L %"]] = "color: #4CAF50; font-weight: bold;"
         elif row["Прибыль или убыток"] < 0:
-            styles[10] = "color: #F44336; font-weight: bold;"
-            styles[11] = "color: #F44336; font-weight: bold;"
+            styles[col_idx["Прибыль или убыток"]] = "color: #F44336; font-weight: bold;"
+            styles[col_idx["P/L %"]] = "color: #F44336; font-weight: bold;"
 
+        # Див. доходность
         div_yield = row["Див. доходность, %"]
         if div_yield >= cb_rate:
-            styles[13] = "background-color: #4CAF50; color: white; font-weight: bold;"
+            styles[col_idx["Див. доходность, %"]] = "background-color: #4CAF50; color: white; font-weight: bold;"
         elif index_div_yield > 0 and div_yield >= index_div_yield:
-            styles[13] = "background-color: #2196F3; color: white; font-weight: bold;"
+            styles[col_idx["Див. доходность, %"]] = "background-color: #2196F3; color: white; font-weight: bold;"
         else:
-            styles[13] = "background-color: #F44336; color: white; font-weight: bold;"
+            styles[col_idx["Див. доходность, %"]] = "background-color: #F44336; color: white; font-weight: bold;"
 
+        # Загруженность
         load = row["Загруженность, %"]
-        load_idx = list(row.index).index("Загруженность, %")
         if load > 120:
-            styles[load_idx] = "background-color: #F44336; color: white; font-weight: bold;"
+            styles[col_idx["Загруженность, %"]] = "background-color: #F44336; color: white; font-weight: bold;"
         elif load >= 100:
-            styles[load_idx] = "background-color: #FFEB3B; color: black; font-weight: bold;"
+            styles[col_idx["Загруженность, %"]] = "background-color: #FFEB3B; color: black; font-weight: bold;"
         elif load >= 90:
-            styles[load_idx] = "background-color: #4CAF50; color: white; font-weight: bold;"
+            styles[col_idx["Загруженность, %"]] = "background-color: #4CAF50; color: white; font-weight: bold;"
 
-        act = row["Действия"]
-        act_idx = list(row.index).index("Действия")
-        if "Купить" in act:
-            styles[act_idx] = "background-color: #C8E6C9; color: #1B5E20; font-weight: bold;"
-        elif "Продать" in act:
-            styles[act_idx] = "background-color: #FFCDD2; color: #B71C1C; font-weight: bold;"
+        # Действия
+        act = str(row["Действия"])
+        try:
+            act_num = int(act)
+            if act_num > 0:
+                styles[col_idx["Действия"]] = "background-color: #C8E6C9; color: #1B5E20; font-weight: bold;"
+            elif act_num < 0:
+                styles[col_idx["Действия"]] = "background-color: #FFCDD2; color: #B71C1C; font-weight: bold;"
+        except (ValueError, TypeError):
+            pass
 
         return styles
 
     display_df = df_res[[
-        "Название", "Тикер", "Вид актива", "Баллы", "Рыночная цена", "ТВХ", "Лотов",
-        "Вложено, ₽", "Текущая стоимость, ₽", "Доля в портфеле, %",
+        "Название", "Тикер", "Шаг цены", "Размер лота", "Сектор",
+        "План лотов", "Доля в портфеле, %", "Сумма покупки, ₽",
+        "Рекомендуемая макс. цена", "ТВХ", "Инвестировано, ₽",
+        "Факт лотов", "Загруженность, %",
+        "Дивиденды за 12 мес., ₽", "Див. доходность, %",
+        "Действия", "Выше/ниже индекса, %", "Вид актива",
+        "Лотов по доходности", "Рыночная цена",
         "Прибыль или убыток", "P/L %",
-        "Дивиденды за 12 мес.", "Див. доходность, %", "Див брутто", "Див нетто",
-        "Планируемая сумма, ₽", "Коэфф. (див/цб)", "Скорр. сумма, ₽",
-        "Лотов на план. сумму", "Целевые лоты", "Загруженность, %", "Действия",
+        "Див брутто", "Див нетто",
+        "Коэфф. (див/цб)", "Скорр. сумма, ₽", "Баллы",
     ]].copy()
 
     styled_df = (
@@ -385,39 +413,42 @@ def render_portfolio(df_stocks: pd.DataFrame):
         .apply(style_pl, axis=1)
         .format({
             "Вид актива": lambda x: "",
-            "Баллы": "{:.0f}",
-            "Рыночная цена": lambda x: fmt_ru(x),
-            "ТВХ": lambda x: fmt_ru(x),
-            "Лотов": "{:.0f}",
-            "Вложено, ₽": lambda x: fmt_ru(x, 0),
-            "Текущая стоимость, ₽": lambda x: fmt_ru(x, 0),
+            "Шаг цены": "{:.4f}",
+            "Размер лота": "{:.0f}",
+            "План лотов": "{:.1f}",
             "Доля в портфеле, %": "{:.2f}%",
-            "Прибыль или убыток": lambda x: fmt_ru(x, 0),
-            "P/L %": "{:+.2f}%",
-            "Дивиденды за 12 мес.": lambda x: fmt_ru(x),
+            "Сумма покупки, ₽": lambda x: fmt_ru(x, 2),
+            "Рекомендуемая макс. цена": "{:.2f}",
+            "ТВХ": "{:.2f}",
+            "Инвестировано, ₽": lambda x: fmt_ru(x, 2),
+            "Факт лотов": "{:.0f}",
+            "Загруженность, %": "{:.2f}%",
+            "Дивиденды за 12 мес., ₽": "{:.2f}",
             "Див. доходность, %": "{:.2f}%",
-            "Див брутто": lambda x: fmt_ru(x, 0),
-            "Див нетто": lambda x: fmt_ru(x, 0),
-            "Планируемая сумма, ₽": lambda x: fmt_ru(x, 0),
+            "Выше/ниже индекса, %": "{:+.2f}%",
+            "Лотов по доходности": "{:.0f}",
+            "Рыночная цена": "{:.2f}",
+            "Прибыль или убыток": lambda x: fmt_ru(x, 2),
+            "P/L %": "{:+.2f}%",
+            "Див брутто": lambda x: fmt_ru(x, 2),
+            "Див нетто": lambda x: fmt_ru(x, 2),
             "Коэфф. (див/цб)": "{:.2f}",
-            "Скорр. сумма, ₽": lambda x: fmt_ru(x, 0),
-            "Лотов на план. сумму": "{:.0f}",
-            "Целевые лоты": "{:.0f}",
-            "Загруженность, %": "{:.0f}%",
+            "Скорр. сумма, ₽": lambda x: fmt_ru(x, 2),
+            "Баллы": "{:.0f}",
         })
     )
 
     st.dataframe(styled_df, use_container_width=True, hide_index=True, height=40 + 35 * len(df_res) + 6)
     st.caption(
         f"Всего позиций: {len(df_res)} | "
-        f"Вложено: {fmt_ru(total_cost, 0)} ₽ | "
-        f"Стоимость активов: {fmt_ru(total_value, 0)} ₽ | "
-        f"Общий P/L: {fmt_ru(total_value - total_cost, 0)} ₽ | "
-        f"Див. брутто: {fmt_ru(total_gross_div, 0)} ₽ | "
-        f"Див. нетто: {fmt_ru(total_net_div, 0)} ₽"
+        f"Вложено: {fmt_ru(total_cost, 2)} ₽ | "
+        f"Стоимость активов: {fmt_ru(total_value, 2)} ₽ | "
+        f"Общий P/L: {fmt_ru(total_value - total_cost, 2)} ₽ | "
+        f"Див. брутто: {fmt_ru(total_gross_div, 2)} ₽ | "
+        f"Див. нетто: {fmt_ru(total_net_div, 2)} ₽"
     )
 
-    # СПРАВКА О РЕЖИМЕ РЕБАЛАНСИРОВКИ
+    # Справка о режиме ребалансировки
     st.markdown("---")
     st.markdown("#### Режим ребалансировки")
     sell_status = "Продажи **допускаются**" if sell_allowed else "Продажи **не допускаются**"
@@ -428,5 +459,5 @@ def render_portfolio(df_stocks: pd.DataFrame):
     )
     st.caption(
         f"Сценарий выбран на вкладке «Ребалансировка». "
-        f"Чтобы изменить режим, перейдите на вкладку «Ребалансировка» и выберите другой вариант."
+        f"Чтобы изменить режим, перейдите на вкладку «Ребалансировка»."
     )
