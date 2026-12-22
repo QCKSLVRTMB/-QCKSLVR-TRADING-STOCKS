@@ -10,7 +10,6 @@ from core.calc import get_instrument
 
 
 def fmt_ru(v, decimals=2):
-    """Форматирование числа в русском стиле: 11 131,21"""
     if v is None or (isinstance(v, float) and pd.isna(v)):
         return "—"
     try:
@@ -44,6 +43,30 @@ def get_div_12m(ticker: str) -> float:
     return float(divs_data.get("div_12m", 0.0))
 
 
+# Описание режимов для справки
+SCENARIO_DESCRIPTIONS = {
+    "cash_only": (
+        "Тактическая докупка",
+        "Покупаем только на свободный кеш. Текущие позиции не трогаем. Продажи не рекомендуются."
+    ),
+    "stocks_only": (
+        "Перераспределение без кеша",
+        "Перераспределяем стоимость акций. Кеш не трогаем. Продажи избыточных позиций допускаются."
+    ),
+    "stocks_plus_cash": (
+        "Перераспределение с кешем",
+        "Перераспределяем акции + свободный кеш. Продажи допускаются."
+    ),
+    "full_rebalance": (
+        "Приведение к структуре",
+        "Полный ребаланс с учётом целевой доли кеша. Продажи избыточных позиций допускаются."
+    ),
+}
+
+# Режимы, допускающие продажу
+SELL_ALLOWED = {"stocks_only", "stocks_plus_cash", "full_rebalance"}
+
+
 def render_portfolio(df_stocks: pd.DataFrame):
     st.subheader("Портфель")
     port_data = state.g("portfolio_data", [])
@@ -58,7 +81,12 @@ def render_portfolio(df_stocks: pd.DataFrame):
     tax_rate = float(state.g("tax_rate", 13.0)) / 100.0
     index_div_yield = _normalize_index_div_yield(state.g("index_div_yield", 0.0))
 
+    # Читаем сценарий из глобального состояния (устанавливается на вкладке Ребалансировка)
     rebal_scenario = state.g("rebal_scenario", "cash_only")
+    scenario_title, scenario_desc = SCENARIO_DESCRIPTIONS.get(
+        rebal_scenario, ("Неизвестный режим", "")
+    )
+    sell_allowed = rebal_scenario in SELL_ALLOWED
 
     with st.spinner("Расчёт рейтинга акций портфеля..."):
         df_indices = fetch_moex_indices()
@@ -147,6 +175,7 @@ def render_portfolio(df_stocks: pd.DataFrame):
         f"Налог: **{tax_rate*100:.0f}%**"
     )
 
+    # Первый проход — считаем total_value для корректных долей
     total_value = 0.0
     total_cost = 0.0
 
@@ -163,6 +192,7 @@ def render_portfolio(df_stocks: pd.DataFrame):
         total_value += value
         total_cost += cost
 
+    # Второй проход — считаем все метрики
     rows = []
     total_gross_div = 0.0
     total_net_div = 0.0
@@ -219,11 +249,12 @@ def render_portfolio(df_stocks: pd.DataFrame):
 
         load_pct = (lots / target_lots * 100) if target_lots > 0 else 0.0
 
+        # ИСПРАВЛЕНИЕ: проверяем sell_allowed по ключу сценария
         action_lots = target_lots - lots
         if base_planned > 0:
             if action_lots > 0:
                 action_str = f"Купить {action_lots}"
-            elif action_lots < 0 and "С продажей" in rebal_scenario:
+            elif action_lots < 0 and sell_allowed:
                 action_str = f"Продать {abs(action_lots)}"
             else:
                 action_str = "Держать"
@@ -281,7 +312,7 @@ def render_portfolio(df_stocks: pd.DataFrame):
         st.warning(
             f"Портфель использует плечо: долг {fmt_ru(margin_loan, 0)} ₽. "
             f"Стоимость активов {fmt_ru(total_value, 0)} ₽, собственный капитал {fmt_ru(equity, 0)} ₽. "
-            f"В сценарии «Тактическая докупка» свободных средств нет — сначала погасите долг."
+            f"В режиме «Тактическая докупка» свободных средств нет — сначала погасите долг."
         )
 
     st.markdown("#### Позиции")
@@ -384,4 +415,18 @@ def render_portfolio(df_stocks: pd.DataFrame):
         f"Общий P/L: {fmt_ru(total_value - total_cost, 0)} ₽ | "
         f"Див. брутто: {fmt_ru(total_gross_div, 0)} ₽ | "
         f"Див. нетто: {fmt_ru(total_net_div, 0)} ₽"
+    )
+
+    # СПРАВКА О РЕЖИМЕ РЕБАЛАНСИРОВКИ
+    st.markdown("---")
+    st.markdown("#### Режим ребалансировки")
+    sell_status = "Продажи **допускаются**" if sell_allowed else "Продажи **не допускаются**"
+    st.info(
+        f"**{scenario_title}**\n\n"
+        f"{scenario_desc}\n\n"
+        f"{sell_status}."
+    )
+    st.caption(
+        f"Сценарий выбран на вкладке «Ребалансировка». "
+        f"Чтобы изменить режим, перейдите на вкладку «Ребалансировка» и выберите другой вариант."
     )
