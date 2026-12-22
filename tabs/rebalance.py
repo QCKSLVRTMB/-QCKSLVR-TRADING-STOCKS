@@ -20,7 +20,6 @@ SCENARIOS = [
     ("Приведение к структуре", "Полный ребаланс с целевым % кеша", "full_rebalance"),
 ]
 
-# Ключи сценариев, допускающих продажу
 SELL_ALLOWED_SCENARIOS = {"stocks_only", "stocks_plus_cash", "full_rebalance"}
 
 
@@ -86,6 +85,12 @@ def render_rebalance():
         )
         score_map = dict(zip(df_ranked["SECID"], df_ranked["total_score"]))
         name_map = dict(zip(df_ranked["SECID"], df_ranked["SHORTNAME"]))
+        # Сила актива
+        strength_map = {}
+        if "relative_strength" in df_ranked.columns:
+            strength_map = dict(zip(df_ranked["SECID"], df_ranked["relative_strength"]))
+        elif "strength" in df_ranked.columns:
+            strength_map = dict(zip(df_ranked["SECID"], df_ranked["strength"]))
 
     cash = float(state.g("portfolio_cash", 0.0))
     cash_pct = float(state.g("portfolio_cash_pct", 0.0))
@@ -106,7 +111,6 @@ def render_rebalance():
     scenario_labels = [f"{s[0]} — {s[1]}" for s in SCENARIOS]
     scenario_keys = [s[2] for s in SCENARIOS]
 
-    # ИСПРАВЛЕНИЕ БАГА: используем key= вместо index=, чтобы Streamlit сам запоминал выбор
     RADIO_KEY = "rebal_scenario_radio"
     if RADIO_KEY not in st.session_state:
         current_scenario = state.g("rebal_scenario", "cash_only")
@@ -263,53 +267,88 @@ def render_rebalance():
             price_for_yield = current_tvh if current_tvh > 0 else price
             div_yield = (div_12m / price_for_yield * 100) if price_for_yield > 0 else 0.0
 
+            # Сила актива
+            ticker_strength = strength_map.get(t, 0.0)
+
+            # Вид актива
+            if div_yield >= cb_rate:
+                asset_color = "green"
+            elif div_yield >= index_div_yield:
+                asset_color = "yellow"
+            elif div_yield == 0:
+                asset_color = "orange"
+            else:
+                asset_color = "red"
+
             coefficient = div_yield / cb_rate if cb_rate > 0 and div_yield > 0 else 1.0
             adjusted_amount = planned_amount * coefficient
 
-            if price > 0 and adjusted_amount > 0:
-                target_lots = int(math.floor(adjusted_amount / (price * lot_size)))
-            else:
-                target_lots = 0
+            # План лотов по ТВХ
+            plan_lots = 0
+            if planned_amount > 0 and price_for_yield > 0:
+                plan_lots = planned_amount / (price_for_yield * lot_size)
 
+            # Лоты по доходности (с коэффициентом)
+            lots_by_yield = 0
+            if plan_lots > 0 and coefficient > 0:
+                lots_by_yield = round(plan_lots * coefficient)
+
+            # Инвестировано (по текущей позиции)
+            invested = current_tvh * current_lots * lot_size if current_tvh > 0 else 0.0
+
+            # PnL
+            pl_rub = 0.0
+            pl_pct = 0.0
+            if current_lots > 0 and current_tvh > 0 and price > 0:
+                pl_rub = (price - current_tvh) * current_lots * lot_size
+                pl_pct = (price / current_tvh - 1) * 100
+
+            # Рекомендуемая цена
+            rec_max_price = (div_12m / cb_rate * 100) if cb_rate > 0 and div_12m > 0 else 0.0
+
+            # Целевые лоты
+            target_lots = lots_by_yield
+
+            # Действия
             action_lots = target_lots - current_lots
-
-            # ИСПРАВЛЕНИЕ: проверяем по ключу сценария, а не по подстроке
             if selected_key == "cash_only":
                 if action_lots > 0:
-                    action_str = f"Купить {action_lots}"
+                    action_str = str(action_lots)
                 else:
-                    action_str = "Держать"
+                    action_str = "0"
             elif selected_key in SELL_ALLOWED_SCENARIOS:
-                if action_lots > 0:
-                    action_str = f"Купить {action_lots}"
-                elif action_lots < 0:
-                    action_str = f"Продать {abs(action_lots)}"
-                else:
-                    action_str = "Держать"
+                action_str = str(action_lots)
             else:
-                action_str = "—"
+                action_str = "0"
 
             table_rows.append({
-                "Сектор": sector,
-                "Тикер": t,
                 "Название": name_map.get(t, t),
-                "Балл": score,
-                "Планируемая сумма, ₽": planned_amount,
-                "Див. 12м, ₽": div_12m,
-                "Див. доходность, %": div_yield,
-                "Коэфф. (див/цб)": coefficient,
-                "Скорр. сумма, ₽": adjusted_amount,
-                "Доля в секторе, %": share_in_sector,
+                "Тикер": t,
+                "Сектор": sector,
+                "План лотов": plan_lots,
                 "Доля в портфеле, %": share_in_portfolio,
-                "Текущие лоты": current_lots,
-                "Целевые лоты": target_lots,
-                "Действие": action_str,
+                "Доля в секторе, %": share_in_sector,
+                "Сумма покупки, ₽": planned_amount,
+                "Рекомендуемая цена": rec_max_price,
+                "ТВХ": current_tvh,
+                "Лотов": current_lots,
+                "Инвестировано, ₽": invested,
+                "Див. дох. за 12мес., ₽": div_12m,
+                "Дивидендная доходность, %": div_yield,
+                "Сила актива": ticker_strength,
+                "Вид актива": asset_color,
+                "Коэффициент": coefficient,
+                "Лотов по доходности": lots_by_yield,
+                "PnL, ₽": pl_rub,
+                "PnL, %": pl_pct,
+                "Баллы": score,
+                "Действия": action_str,
             })
 
     if table_rows:
         planned_amounts = {}
         for r in table_rows:
-            planned_amounts[r["Тикер"]] = float(r["Планируемая сумма, ₽"])
+            planned_amounts[r["Тикер"]] = float(r["Сумма покупки, ₽"])
         state.set_global("rebalance_planned_amounts", planned_amounts)
         state.set_global("rebalance_meta", {
             "cb_rate": cb_rate,
@@ -327,61 +366,114 @@ def render_rebalance():
 
     def style_row(row):
         styles = [""] * len(row)
-        score = float(row["Балл"])
+        col_idx = {col: i for i, col in enumerate(row.index)}
+
+        # Баллы
+        score = float(row["Баллы"])
         if score >= 700:
-            styles[3] = "background-color: #4CAF50; color: white; font-weight: bold;"
+            styles[col_idx["Баллы"]] = "background-color: #4CAF50; color: white; font-weight: bold;"
         elif score >= 500:
-            styles[3] = "background-color: #FFEB3B; color: black; font-weight: bold;"
+            styles[col_idx["Баллы"]] = "background-color: #FFEB3B; color: black; font-weight: bold;"
         else:
-            styles[3] = "background-color: #F44336; color: white; font-weight: bold;"
+            styles[col_idx["Баллы"]] = "background-color: #F44336; color: white; font-weight: bold;"
 
-        div_yield = row["Див. доходность, %"]
-        div_idx = list(row.index).index("Див. доходность, %")
+        # Див. доходность
+        div_yield = row["Дивидендная доходность, %"]
         if div_yield >= cb_rate:
-            styles[div_idx] = "background-color: #4CAF50; color: white; font-weight: bold;"
+            styles[col_idx["Дивидендная доходность, %"]] = "background-color: #4CAF50; color: white; font-weight: bold;"
         elif index_div_yield > 0 and div_yield >= index_div_yield:
-            styles[div_idx] = "background-color: #2196F3; color: white; font-weight: bold;"
+            styles[col_idx["Дивидендная доходность, %"]] = "background-color: #2196F3; color: white; font-weight: bold;"
         else:
-            styles[div_idx] = "background-color: #F44336; color: white; font-weight: bold;"
+            styles[col_idx["Дивидендная доходность, %"]] = "background-color: #F44336; color: white; font-weight: bold;"
 
-        coeff = row["Коэфф. (див/цб)"]
-        coeff_idx = list(row.index).index("Коэфф. (див/цб)")
+        # Коэффициент
+        coeff = row["Коэффициент"]
         if coeff >= 1.0:
-            styles[coeff_idx] = "color: #16a34a; font-weight: bold;"
+            styles[col_idx["Коэффициент"]] = "color: #16a34a; font-weight: bold;"
         elif coeff >= 0.7:
-            styles[coeff_idx] = "color: #d97706; font-weight: bold;"
+            styles[col_idx["Коэффициент"]] = "color: #d97706; font-weight: bold;"
         else:
-            styles[coeff_idx] = "color: #dc2626; font-weight: bold;"
+            styles[col_idx["Коэффициент"]] = "color: #dc2626; font-weight: bold;"
 
-        act = str(row["Действие"])
-        act_idx = list(row.index).index("Действие")
-        if "Купить" in act:
-            styles[act_idx] = "background-color: #C8E6C9; color: #1B5E20; font-weight: bold;"
-        elif "Продать" in act:
-            styles[act_idx] = "background-color: #FFCDD2; color: #B71C1C; font-weight: bold;"
+        # Сила актива
+        strength = row["Сила актива"]
+        if strength > 0:
+            styles[col_idx["Сила актива"]] = "background-color: #4CAF50; color: white; font-weight: bold;"
+        elif strength < 0:
+            styles[col_idx["Сила актива"]] = "background-color: #F44336; color: white; font-weight: bold;"
+
+        # Вид актива
+        color = row["Вид актива"]
+        if color == "green":
+            styles[col_idx["Вид актива"]] = "background-color: #4CAF50; color: #4CAF50;"
+        elif color == "yellow":
+            styles[col_idx["Вид актива"]] = "background-color: #FFEB3B; color: #FFEB3B;"
+        elif color == "orange":
+            styles[col_idx["Вид актива"]] = "background-color: #FF9800; color: #FF9800;"
+        elif color == "red":
+            styles[col_idx["Вид актива"]] = "background-color: #F44336; color: #F44336;"
+
+        # PnL
+        if row["PnL, ₽"] > 0:
+            styles[col_idx["PnL, ₽"]] = "color: #4CAF50; font-weight: bold;"
+            styles[col_idx["PnL, %"]] = "color: #4CAF50; font-weight: bold;"
+        elif row["PnL, ₽"] < 0:
+            styles[col_idx["PnL, ₽"]] = "color: #F44336; font-weight: bold;"
+            styles[col_idx["PnL, %"]] = "color: #F44336; font-weight: bold;"
+
+        # Действия
+        act = str(row["Действия"])
+        try:
+            act_num = int(act)
+            if act_num > 0:
+                styles[col_idx["Действия"]] = "background-color: #C8E6C9; color: #1B5E20; font-weight: bold;"
+            elif act_num < 0:
+                styles[col_idx["Действия"]] = "background-color: #FFCDD2; color: #B71C1C; font-weight: bold;"
+        except (ValueError, TypeError):
+            pass
+
         return styles
 
+    display_df = df_result[[
+        "Название", "Тикер", "Сектор",
+        "План лотов", "Доля в портфеле, %", "Доля в секторе, %",
+        "Сумма покупки, ₽", "Рекомендуемая цена",
+        "ТВХ", "Лотов", "Инвестировано, ₽",
+        "Див. дох. за 12мес., ₽", "Дивидендная доходность, %",
+        "Сила актива", "Вид актива", "Коэффициент",
+        "Лотов по доходности",
+        "PnL, ₽", "PnL, %",
+        "Баллы",
+        "Действия",
+    ]].copy()
+
     styled_df = (
-        df_result.style
+        display_df.style
         .apply(style_row, axis=1)
         .format({
-            "Балл": "{:.0f}",
-            "Планируемая сумма, ₽": lambda x: fmt_ru(x, 0),
-            "Див. 12м, ₽": lambda x: fmt_ru(x, 2),
-            "Див. доходность, %": "{:.2f}%",
-            "Коэфф. (див/цб)": "{:.2f}",
-            "Скорр. сумма, ₽": lambda x: fmt_ru(x, 0),
-            "Доля в секторе, %": "{:.1f}%",
+            "Вид актива": lambda x: "",
+            "План лотов": "{:.1f}",
             "Доля в портфеле, %": "{:.2f}%",
-            "Текущие лоты": "{:.0f}",
-            "Целевые лоты": "{:.0f}",
+            "Доля в секторе, %": "{:.1f}%",
+            "Сумма покупки, ₽": lambda x: fmt_ru(x, 2),
+            "Рекомендуемая цена": "{:.2f}",
+            "ТВХ": "{:.2f}",
+            "Лотов": "{:.0f}",
+            "Инвестировано, ₽": lambda x: fmt_ru(x, 2),
+            "Див. дох. за 12мес., ₽": "{:.2f}",
+            "Дивидендная доходность, %": "{:.2f}%",
+            "Сила актива": "{:+.2f}%",
+            "Коэффициент": "{:.2f}",
+            "Лотов по доходности": "{:.0f}",
+            "PnL, ₽": lambda x: fmt_ru(x, 2),
+            "PnL, %": "{:+.2f}%",
+            "Баллы": "{:.0f}",
         })
     )
 
     st.dataframe(styled_df, use_container_width=True, hide_index=True, height=40 + 35 * len(df_result) + 6)
-    total_planned = float(df_result["Планируемая сумма, ₽"].sum())
-    total_adjusted = float(df_result["Скорр. сумма, ₽"].sum())
+    total_planned = float(df_result["Сумма покупки, ₽"].sum())
+    total_adjusted = float(df_result["Сумма покупки, ₽"].sum())  # базовая сумма
     st.markdown(
-        f"**Итого базовая сумма:** {fmt_ru(total_planned, 0)} ₽ | "
-        f"**Итого скорректированная:** {fmt_ru(total_adjusted, 0)} ₽ из {fmt_ru(base_budget, 0)} ₽"
+        f"**Итого базовая сумма:** {fmt_ru(total_planned, 0)} ₽ из {fmt_ru(base_budget, 0)} ₽"
     )
