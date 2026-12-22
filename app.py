@@ -5,7 +5,7 @@ import pandas as pd
 import re
 import hashlib
 from core import state, storage
-from core.config import APP_TITLE, SCHEMA_VERSION
+from core.config import APP_TITLE
 from core.market import fetch_moex_stocks
 from tabs.main_table import render_main_tab
 from tabs.indices import render_indices
@@ -26,10 +26,8 @@ G = S["global"]
 with st.spinner("Загрузка котировок MOEX..."):
     df_stocks = fetch_moex_stocks()
 
-
 def _sync(key, gkey):
     state.set_global(gkey, st.session_state[key])
-
 
 def _sync_extreme():
     val = st.session_state.sb_extreme
@@ -39,12 +37,11 @@ def _sync_extreme():
     except ValueError:
         st.error("Неверный формат даты. Используйте DD.MM.YYYY")
 
-
 def _file_hash(f) -> str:
     return hashlib.md5(f.getvalue()).hexdigest()
 
-
 def _parse_cash_value(val) -> float:
+    """Парсинг значения кеша из ячейки Excel."""
     if pd.isna(val):
         return 0.0
     if isinstance(val, (int, float)):
@@ -58,8 +55,8 @@ def _parse_cash_value(val) -> float:
     except (ValueError, TypeError):
         return 0.0
 
-
 def _find_cash_by_keywords(df_raw: pd.DataFrame) -> tuple:
+    """Поиск кеша и плеча по ключевым словам."""
     cash_trader = 0.0
     total_cash = 0.0
     margin_loan = 0.0
@@ -82,7 +79,6 @@ def _find_cash_by_keywords(df_raw: pd.DataFrame) -> tuple:
                     margin_loan = parsed
                     break
     return cash_trader, total_cash, margin_loan
-
 
 def _parse_rebalance_table(df_raw: pd.DataFrame) -> tuple[list[dict], dict]:
     sectors_data = []
@@ -135,7 +131,6 @@ def _parse_rebalance_table(df_raw: pd.DataFrame) -> tuple[list[dict], dict]:
         tickers_data[sector] = tickers
     return sectors_data, tickers_data
 
-
 def _parse_debug_file(df_debug: pd.DataFrame) -> dict:
     overrides = {}
     if df_debug is None or df_debug.empty:
@@ -180,7 +175,6 @@ def _parse_debug_file(df_debug: pd.DataFrame) -> dict:
             overrides[t] = entry
     return overrides
 
-
 def _parse_index_div_yield(df_dsi: pd.DataFrame) -> float:
     if df_dsi is None or df_dsi.empty:
         return 0.0
@@ -199,7 +193,6 @@ def _parse_index_div_yield(df_dsi: pd.DataFrame) -> float:
                 pass
     return 0.0
 
-
 _TICKER_RE = re.compile(r'^[A-ZА-Я0-9]{1,10}$')
 _W_ALIASES = {
     "вверх": "вверх", "up": "вверх", "рост": "вверх",
@@ -207,12 +200,10 @@ _W_ALIASES = {
     "рейндж": "рейндж", "range": "рейндж", "боковик": "рейндж", "flat": "рейндж",
 }
 
-
 def _norm(text) -> str:
     if pd.isna(text):
         return ""
     return re.sub(r'[^\wа-яё]', '', str(text).strip().lower(), flags=re.IGNORECASE)
-
 
 def _split_class(raw) -> tuple[str, str]:
     if pd.isna(raw):
@@ -226,16 +217,15 @@ def _split_class(raw) -> tuple[str, str]:
         if s_raw.endswith(pat) and len(s_raw) > len(pat):
             m = _norm(pat)
             if m and s_norm.endswith(m):
-                return s_norm[:-len(m)], "preferred"
+                return s_norm[: -len(m)], "preferred"
     return s_norm, "preferred"
     for pat in ('-ord', ' ord', '-ао', ' ао', '-ao', ' ao'):
         if s_raw.endswith(pat) and len(s_raw) > len(pat):
             m = _norm(pat)
             if m and s_norm.endswith(m):
-                return s_norm[:-len(m)], "common"
+                return s_norm[: -len(m)], "common"
     return s_norm, "common"
     return s_norm, "common"
-
 
 def _lookup_ticker(name, name_index: dict):
     base, cls = _split_class(name)
@@ -263,7 +253,6 @@ def _lookup_ticker(name, name_index: dict):
             return ticker
     return None
 
-
 def _parse_arsagera(df_ars) -> tuple[dict, dict]:
     ars_dict, name_index = {}, {}
     if df_ars is None or df_ars.empty:
@@ -289,7 +278,6 @@ def _parse_arsagera(df_ars) -> tuple[dict, dict]:
                 name_index.setdefault((base, cls), ticker)
     return ars_dict, name_index
 
-
 def _to_float_safe(v):
     if v is None or (isinstance(v, float) and pd.isna(v)):
         return None
@@ -308,7 +296,6 @@ def _to_float_safe(v):
     except (TypeError, ValueError):
         return None
 
-
 def _is_12m_period(p) -> bool:
     if p is None or (isinstance(p, float) and pd.isna(p)):
         return False
@@ -317,27 +304,23 @@ def _is_12m_period(p) -> bool:
     s = s.replace("\u00a0", " ")
     return ("12м" in s) or ("12 м" in s)
 
-
 def _parse_dsi(df_dsi, name_index: dict) -> tuple[dict, dict]:
     dsi_dict: dict = {}
     div_12m_dict: dict = {}
     if df_dsi is None or df_dsi.empty:
         return dsi_dict, div_12m_dict
-
     def _find_col(*substrs):
         for c in df_dsi.columns:
             cn = str(c).strip().lower()
             if any(s.lower() in cn for s in substrs):
                 return c
         return None
-
-    col_name = _find_col("акци")
-    col_dsi = _find_col("dsi")
+    col_name   = _find_col("акци")
+    col_dsi    = _find_col("dsi")
     col_period = _find_col("период")
     col_payout = _find_col("выплат")
     if col_name is None:
         return dsi_dict, div_12m_dict
-
     for _, row in df_dsi.iterrows():
         name = row[col_name]
         if pd.isna(name):
@@ -355,7 +338,6 @@ def _parse_dsi(df_dsi, name_index: dict) -> tuple[dict, dict]:
                 if pv is not None and pv > div_12m_dict.get(ticker, -1):
                     div_12m_dict[ticker] = pv
     return dsi_dict, div_12m_dict
-
 
 def _parse_w_any(xls: pd.ExcelFile) -> dict:
     sheet_name = "W-формации" if "W-формации" in xls.sheet_names else xls.sheet_names[0]
@@ -393,7 +375,6 @@ def _parse_w_any(xls: pd.ExcelFile) -> dict:
             result[ticker] = _W_ALIASES[direction]
     return result
 
-
 def _parse_dividends_sheet(xls: pd.ExcelFile) -> tuple[dict, list]:
     sheet_name = next((s for s in xls.sheet_names if "дивиденд" in s.lower()), None)
     if not sheet_name:
@@ -411,7 +392,6 @@ def _parse_dividends_sheet(xls: pd.ExcelFile) -> tuple[dict, list]:
     d_buy_col = next((c for k, c in cols.items() if "купить" in k), None)
     if not t_col or not v_col:
         return {}, []
-
     def parse_date(val):
         if pd.isna(val):
             return None
@@ -431,7 +411,6 @@ def _parse_dividends_sheet(xls: pd.ExcelFile) -> tuple[dict, list]:
             return dt if not pd.isna(dt) else None
         except Exception:
             return None
-
     summed = {}
     div_list = []
     now = pd.Timestamp.now().normalize()
@@ -469,13 +448,19 @@ def _parse_dividends_sheet(xls: pd.ExcelFile) -> tuple[dict, list]:
         })
     return summed, div_list
 
-
 def _parse_portfolio_any(df_raw: pd.DataFrame, df_stocks: pd.DataFrame) -> tuple[list[dict], float]:
+    """Парсинг портфеля из Excel.
+    B34 — кеш трейдера (свободные средства)
+    B35 — общий кеш (может быть отрицательным = плечо)
+    B36 — маржинальное обеспечение (долг)
+    """
     if df_raw is None or df_raw.empty:
         return [], 0.0
+
     cash_trader = 0.0
-    margin_loan = 0.0
     total_cash = 0.0
+    margin_loan = 0.0
+
     if df_raw.shape[0] >= 36 and df_raw.shape[1] >= 2:
         try:
             val_b34 = df_raw.iloc[33, 1]
@@ -483,15 +468,24 @@ def _parse_portfolio_any(df_raw: pd.DataFrame, df_stocks: pd.DataFrame) -> tuple
                 cash_trader = _parse_cash_value(val_b34)
             val_b35 = df_raw.iloc[34, 1]
             if not pd.isna(val_b35):
-                total_cash = _parse_cash_value(val_b35)
+                total_cash = _parse_cash_value(val_b35)  # Может быть отрицательным!
             val_b36 = df_raw.iloc[35, 1]
             if not pd.isna(val_b36):
                 margin_loan = _parse_cash_value(val_b36)
         except (ValueError, TypeError, IndexError) as e:
             st.warning(f"Не удалось прочитать ячейки B34-B36: {e}")
+
     if cash_trader == 0.0 and total_cash == 0.0:
         cash_trader, total_cash, margin_loan = _find_cash_by_keywords(df_raw)
-    cash_val = cash_trader if cash_trader > 0 else total_cash
+
+    # КЛЮЧЕВОЕ ИСПРАВЛЕНИЕ: если B35 отрицательный — это плечо
+    if total_cash < 0:
+        # Отрицательный кеш = долг, маржа увеличивается
+        margin_loan += abs(total_cash)
+        cash_val = cash_trader if cash_trader > 0 else 0.0
+    else:
+        cash_val = cash_trader if cash_trader > 0 else total_cash
+
     cols = {str(c).strip().lower(): c for c in df_raw.columns}
     t_candidates = [c for k, c in cols.items() if "тикер" in k]
     p_candidates = [c for k, c in cols.items() if "твх" in k or "средн" in k or "цена входа" in k]
@@ -530,20 +524,99 @@ def _parse_portfolio_any(df_raw: pd.DataFrame, df_stocks: pd.DataFrame) -> tuple
         records.append({"Тикер": t, "ТВХ": p, "Лотов": q, "Сектор": sec})
     return records, cash_val
 
-
 # ============================================================
 # Сайдбар
 # ============================================================
 with st.sidebar:
-    st.header("Настройки")
-    st.caption(f"Версия схемы: {SCHEMA_VERSION}")
-    st.text_input("Экстремум", value=G["extreme_date"], key="sb_extreme", on_change=_sync_extreme)
-    st.number_input("Ставка ЦБ, %", value=float(G["cb_rate"]), step=0.25, format="%.2f", key="sb_cb", on_change=_sync, args=("sb_cb", "cb_rate"))
-    st.number_input("Резерв кэша, %", value=float(G["cash_reserve"]), step=1.0, key="sb_cash", on_change=_sync, args=("sb_cash", "cash_reserve"))
-    st.checkbox("Мобильный вид", value=G.get("mobile_view", False), key="sb_mobile", on_change=_sync, args=("sb_mobile", "mobile_view"))
+    st.header(APP_TITLE)
+    st.caption(f"Версия схемы: {state.SCHEMA_VERSION if hasattr(state, 'SCHEMA_VERSION') else 'N/A'}")
     st.divider()
-    st.header("Импорт / Экспорт")
-    w_file = st.file_uploader("Импорт W-формаций", type=["xlsx", "xls"], key="upl_w")
+
+    if df_stocks.empty:
+        st.error("MOEX недоступен. Проверьте подключение к интернету.")
+    else:
+        st.success(f"MOEX подключен. Загружено акций: {len(df_stocks)}")
+    st.divider()
+
+    st.header("Настройки")
+
+    st.text_input(
+        "Дата экстремума",
+        value=G["extreme_date"],
+        key="sb_extreme",
+        on_change=_sync_extreme,
+        help="Дата локального экстремума рынка (DD.MM.YYYY). Используется для расчета относительной силы акций."
+    )
+
+    st.number_input(
+        "Ставка ЦБ, %",
+        value=float(G["cb_rate"]),
+        step=0.25,
+        format="%.2f",
+        key="sb_cb",
+        on_change=_sync,
+        args=("sb_cb", "cb_rate"),
+        help="Ключевая ставка ЦБ РФ. Используется как порог для дивидендной доходности."
+    )
+
+    st.number_input(
+        "Резерв кэша, %",
+        value=float(G["cash_reserve"]),
+        step=1.0,
+        min_value=0.0,
+        max_value=100.0,
+        key="sb_cash",
+        on_change=_sync,
+        args=("sb_cash", "cash_reserve"),
+        help="Целевая доля кеша в портфеле для ребалансировки."
+    )
+
+    st.checkbox(
+        "Мобильный вид",
+        value=G.get("mobile_view", False),
+        key="sb_mobile",
+        on_change=_sync,
+        args=("sb_mobile", "mobile_view"),
+        help="Оптимизировать интерфейс для мобильных устройств."
+    )
+
+    st.divider()
+
+    portfolio_data = G.get("portfolio_data", [])
+    portfolio_cash = float(G.get("portfolio_cash", 0.0))
+
+    if portfolio_data:
+        st.header("Портфель")
+        st.metric("Позиций", len(portfolio_data))
+
+        if portfolio_cash < 0:
+            st.metric("Долг (плечо)", f"{abs(portfolio_cash):,.0f} руб.")
+            st.warning("Портфель использует заемные средства.")
+        else:
+            st.metric("Кеш", f"{portfolio_cash:,.0f} руб.")
+
+        total_value = portfolio_cash
+        for p in portfolio_data:
+            ticker = p.get("Тикер")
+            lots = int(p.get("Лотов", 0))
+            if ticker and lots > 0:
+                row = df_stocks[df_stocks["SECID"] == ticker]
+                if not row.empty:
+                    price = row["PRICE"].values[0]
+                    lot_size = row["LOTSIZE"].values[0]
+                    total_value += price * lots * lot_size
+        st.metric("Всего (капитал)", f"{total_value:,.0f} руб.")
+        st.divider()
+
+    st.header("Импорт данных")
+
+    st.markdown("#### Технические данные")
+    w_file = st.file_uploader(
+        "W-формации",
+        type=["xlsx", "xls"],
+        key="upl_w",
+        help="Excel-файл с W-формациями (направления тренда)"
+    )
     if w_file is not None:
         _h = _file_hash(w_file)
         if st.session_state.get("_w_hash") != _h:
@@ -559,7 +632,14 @@ with st.sidebar:
                     st.error("Не найдены направления.")
             except Exception as e:
                 st.error(f"Ошибка: {e}")
-    sources_file = st.file_uploader("Импорт Источников", type=["xlsx", "xls"], key="upl_src")
+
+    st.markdown("#### Фундаментальные данные")
+    sources_file = st.file_uploader(
+        "Источники (DSI, Арсагера, Дивиденды)",
+        type=["xlsx", "xls"],
+        key="upl_src",
+        help="Excel-файл с фундаментальными данными"
+    )
     if sources_file is not None:
         _h = _file_hash(sources_file)
         if st.session_state.get("_src_hash") != _h:
@@ -583,7 +663,10 @@ with st.sidebar:
                 state.set_global("future_div_list", div_list)
                 if div_12m_from_dsi:
                     state.set_global("div_12m_from_dsi", div_12m_from_dsi)
-                fund_data = {t: {"ars_group": ars_dict.get(t, 0), "dsi": dsi_dict.get(t, 0.0)} for t in set(ars_dict) | set(dsi_dict)}
+                fund_data = {
+                    t: {"ars_group": ars_dict.get(t, 0), "dsi": dsi_dict.get(t, 0.0)}
+                    for t in set(ars_dict) | set(dsi_dict)
+                }
                 if fund_data or div_dict:
                     state.set_global("fundamental_data", fund_data)
                 if index_div_yield > 0:
@@ -605,7 +688,14 @@ with st.sidebar:
                 state.autosave()
             except Exception as e:
                 st.error(f"Ошибка: {e}")
-    debug_file = st.file_uploader("Импорт Отладка", type=["xlsx", "xls"], key="upl_debug")
+
+    st.markdown("#### Корректировки")
+    debug_file = st.file_uploader(
+        "Отладка (ручные правки)",
+        type=["xlsx", "xls"],
+        key="upl_debug",
+        help="Excel-файл с ручными корректировками параметров"
+    )
     if debug_file is not None:
         _h = _file_hash(debug_file)
         if st.session_state.get("_debug_hash") != _h:
@@ -621,7 +711,14 @@ with st.sidebar:
                     st.error("Не найдены тикеры или корректировки.")
             except Exception as e:
                 st.error(f"Ошибка: {e}")
-    port_file = st.file_uploader("Импорт Портфеля", type=["xlsx", "xls"], key="upl_port")
+
+    st.markdown("#### Портфель")
+    port_file = st.file_uploader(
+        "Портфель (позиции и кеш)",
+        type=["xlsx", "xls"],
+        key="upl_port",
+        help="Excel-файл с текущими позициями портфеля"
+    )
     if port_file is not None:
         _h = _file_hash(port_file)
         if st.session_state.get("_port_hash") != _h:
@@ -642,33 +739,45 @@ with st.sidebar:
                         for k in list(st.session_state.keys()):
                             if k.startswith("tags_"):
                                 del st.session_state[k]
-                        st.success(f"Портфель загружен: {len(records)} позиций, кеш {cash:,.0f} ₽, ребалансировка: {len(rebal_sectors)} секторов")
+                        st.success(f"Портфель загружен: {len(records)} позиций, кеш {cash:,.0f} руб., ребалансировка: {len(rebal_sectors)} секторов")
                     else:
-                        st.success(f"Портфель загружен: {len(records)} позиций, кеш {cash:,.0f} ₽")
+                        st.success(f"Портфель загружен: {len(records)} позиций, кеш {cash:,.0f} руб.")
                     st.session_state["_port_hash"] = _h
                     state.autosave()
                 else:
                     st.error("Не найдены колонки Тикер / ТВХ / Лотов.")
             except Exception as e:
                 st.error(f"Ошибка: {e}")
-    if st.button("Подготовить экспорт JSON"):
+
+    st.divider()
+
+    st.header("Резервная копия")
+
+    if st.button("Подготовить экспорт JSON", use_container_width=True):
         st.session_state["_export_requested"] = True
+
     blob = st.session_state.get("_export_blob")
     if blob:
-        st.download_button("Скачать JSON", data=blob, file_name="backup.json", mime="application/json")
-    json_file = st.file_uploader("Импорт JSON", type=["json"])
-    if json_file and st.button("Применить бэкап"):
+        st.download_button(
+            "Скачать JSON",
+            data=blob,
+            file_name=f"backup_{datetime.now().strftime('%Y%m%d_%H%M')}.json",
+            mime="application/json",
+            use_container_width=True
+        )
+
+    json_file = st.file_uploader("Импорт JSON", type=["json"], help="Восстановление из резервной копии")
+    if json_file and st.button("Применить бэкап", use_container_width=True):
         parsed = storage.loads(json_file.getvalue().decode("utf-8"))
         if parsed:
             state.replace_state(parsed)
             portfolio_cash = parsed.get("global", {}).get("portfolio_cash", 0.0)
-            if portfolio_cash > 0:
-                st.session_state["ui_cash_rub"] = float(portfolio_cash)
+            st.session_state["ui_cash_rub"] = float(portfolio_cash)
             portfolio_data = parsed.get("global", {}).get("portfolio_data", [])
             if portfolio_data:
                 stocks_value = sum(p.get("ТВХ", 0) * p.get("Лотов", 0) for p in portfolio_data)
                 total = stocks_value + portfolio_cash
-                pct = (portfolio_cash / total * 100) if total > 0 else 20.0
+                pct = (portfolio_cash / total * 100) if total != 0 else 0.0
                 st.session_state["ui_cash_pct"] = float(pct)
             keys_to_delete = ["ui_cash_rub", "ui_cash_pct", "rebal_sectors", "rebal_tickers", "plan_ticker"]
             for k in list(st.session_state.keys()):
@@ -680,7 +789,6 @@ with st.sidebar:
                 st.session_state["rebal_tickers"] = parsed["global"]["rebal_tickers_data"]
             st.success("Загружено!")
             st.rerun()
-
 
 # ============================================================
 # Вкладки
