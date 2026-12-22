@@ -20,9 +20,11 @@ SCENARIOS = [
     ("Приведение к структуре", "Полный ребаланс с целевым % кеша", "full_rebalance"),
 ]
 
+# Ключи сценариев, допускающих продажу
+SELL_ALLOWED_SCENARIOS = {"stocks_only", "stocks_plus_cash", "full_rebalance"}
+
 
 def fmt_ru(v, decimals=2):
-    """Форматирование числа в русском стиле: 11 131,21"""
     if v is None or (isinstance(v, float) and pd.isna(v)):
         return "—"
     try:
@@ -35,7 +37,6 @@ def fmt_ru(v, decimals=2):
 
 
 def get_div_12m(ticker: str) -> float:
-    """Единая функция получения дивидендов за 12м с приоритетами."""
     overrides = state.g("ticker_overrides", {})
     if isinstance(overrides, dict) and ticker in overrides and overrides[ticker].get("div_12m"):
         return float(overrides[ticker]["div_12m"])
@@ -105,16 +106,20 @@ def render_rebalance():
     scenario_labels = [f"{s[0]} — {s[1]}" for s in SCENARIOS]
     scenario_keys = [s[2] for s in SCENARIOS]
 
-    current_scenario = state.g("rebal_scenario", "cash_only")
-    current_idx = scenario_keys.index(current_scenario) if current_scenario in scenario_keys else 0
+    # ИСПРАВЛЕНИЕ БАГА: используем key= вместо index=, чтобы Streamlit сам запоминал выбор
+    RADIO_KEY = "rebal_scenario_radio"
+    if RADIO_KEY not in st.session_state:
+        current_scenario = state.g("rebal_scenario", "cash_only")
+        current_idx = scenario_keys.index(current_scenario) if current_scenario in scenario_keys else 0
+        st.session_state[RADIO_KEY] = scenario_labels[current_idx]
 
-    selected = st.radio(
+    selected_label = st.radio(
         "Выберите режим:",
         scenario_labels,
-        index=current_idx,
+        key=RADIO_KEY,
         horizontal=False,
     )
-    selected_key = scenario_keys[scenario_labels.index(selected)]
+    selected_key = scenario_keys[scenario_labels.index(selected_label)]
     state.set_global("rebal_scenario", selected_key)
 
     if selected_key == "cash_only":
@@ -268,12 +273,13 @@ def render_rebalance():
 
             action_lots = target_lots - current_lots
 
+            # ИСПРАВЛЕНИЕ: проверяем по ключу сценария, а не по подстроке
             if selected_key == "cash_only":
                 if action_lots > 0:
                     action_str = f"Купить {action_lots}"
                 else:
                     action_str = "Держать"
-            elif selected_key in ("stocks_only", "stocks_plus_cash", "full_rebalance"):
+            elif selected_key in SELL_ALLOWED_SCENARIOS:
                 if action_lots > 0:
                     action_str = f"Купить {action_lots}"
                 elif action_lots < 0:
