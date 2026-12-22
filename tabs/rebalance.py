@@ -13,6 +13,13 @@ DEFAULT_SECTORS = [
     "Транспорт", "ИТ", "Строительство", "Разное",
 ]
 
+SCENARIOS = [
+    ("Тактическая докупка", "Только свободный кеш", "cash_only"),
+    ("Перераспределение без кеша", "Стоимость акций, кеш не трогаем", "stocks_only"),
+    ("Перераспределение с кешем", "Акции + свободный кеш", "stocks_plus_cash"),
+    ("Приведение к структуре", "Полный ребаланс с целевым % кеша", "full_rebalance"),
+]
+
 
 def fmt_ru(v, decimals=2):
     """Форматирование числа в русском стиле: 11 131,21"""
@@ -28,25 +35,16 @@ def fmt_ru(v, decimals=2):
 
 
 def get_div_12m(ticker: str) -> float:
-    """Единая функция получения дивидендов за 12м с приоритетами.
-    Приоритет: Отладка (overrides) → DSI 12м → future_dividends → dohod.ru
-    """
-    # 1. Overrides (файл "Отладка")
+    """Единая функция получения дивидендов за 12м с приоритетами."""
     overrides = state.g("ticker_overrides", {})
     if isinstance(overrides, dict) and ticker in overrides and overrides[ticker].get("div_12m"):
         return float(overrides[ticker]["div_12m"])
-
-    # 2. DSI "всего 12м" (из Источников)
     div_12m_dsi = state.g("div_12m_from_dsi", {})
     if isinstance(div_12m_dsi, dict) and ticker in div_12m_dsi:
         return float(div_12m_dsi[ticker])
-
-    # 3. future_dividends (из листа Дивиденды)
     future_divs = state.g("future_dividends", {})
     if isinstance(future_divs, dict) and ticker in future_divs:
         return float(future_divs[ticker])
-
-    # 4. dohod.ru (последний приоритет)
     divs_data = fetch_dividends_dohod(ticker)
     return float(divs_data.get("div_12m", 0.0))
 
@@ -60,11 +58,10 @@ def _normalize_index_div_yield(raw: float) -> float:
 
 def render_rebalance():
     st.subheader("Ребалансировка портфеля")
-    st.markdown("Распределение целевого капитала по секторам и активам на основе их рейтинговых баллов.")
+    st.markdown("Распределение целевого капитала по секторам и активам на основе рейтинга.")
 
     df_stocks = fetch_moex_stocks()
     df_indices = fetch_moex_indices()
-
     if df_stocks.empty:
         st.warning("Нет данных MOEX.")
         return
@@ -104,46 +101,46 @@ def render_rebalance():
     margin_loan = max(-cash, 0.0)
     equity = current_stocks_value + cash
 
-    st.markdown("### 1. Настройка секторов")
-    scenario = st.radio(
-        "Сценарий распределения:",
-        [
-            "Без продажи (Перераспределить весь портфель + кеш)",
-            "С продажей (Жесткое приведение к целевой структуре)",
-            "Тактическая докупка (Распределить ТОЛЬКО текущий свободный кеш)",
-        ],
+    st.markdown("### 1. Сценарий распределения")
+    scenario_labels = [f"{s[0]} — {s[1]}" for s in SCENARIOS]
+    scenario_keys = [s[2] for s in SCENARIOS]
+
+    current_scenario = state.g("rebal_scenario", "cash_only")
+    current_idx = scenario_keys.index(current_scenario) if current_scenario in scenario_keys else 0
+
+    selected = st.radio(
+        "Выберите режим:",
+        scenario_labels,
+        index=current_idx,
         horizontal=False,
-        help=(
-            "1. Весь портфель пересчитывается, кеш докупает акции до целевых долей.\n"
-            "2. Система может предложить продажу, чтобы достичь целевого % кеша.\n"
-            "3. Идеально для усреднения: распределяется только доступный кеш, не трогая текущие позиции."
-        ),
     )
+    selected_key = scenario_keys[scenario_labels.index(selected)]
+    state.set_global("rebal_scenario", selected_key)
 
-    # Сохраняем сценарий для использования в portfolio.py (исправление ошибки 4)
-    state.set_global("rebal_scenario", scenario)
-
-    if "Без продажи" in scenario:
+    if selected_key == "cash_only":
+        base_budget = free_cash
+        scenario_desc = f"Покупаем только на свободный кеш ({fmt_ru(free_cash, 0)} ₽). Текущие позиции не трогаем."
+    elif selected_key == "stocks_only":
+        base_budget = current_stocks_value
+        scenario_desc = f"Перераспределяем стоимость акций ({fmt_ru(current_stocks_value, 0)} ₽). Кеш не трогаем."
+    elif selected_key == "stocks_plus_cash":
         base_budget = current_stocks_value + free_cash
-        scenario_desc = "Весь портфель перераспределяется за счет докупки (долг не затрагивается)"
-    elif "С продажей" in scenario:
+        scenario_desc = f"Перераспределяем акции + кеш ({fmt_ru(base_budget, 0)} ₽). Продажи допускаются."
+    else:
         if equity <= 0:
             base_budget = 0.0
             scenario_desc = "Собственный капитал отрицательный — ребалансировка невозможна"
         else:
             base_budget = equity * (1 - target_cash_pct / 100.0)
-            scenario_desc = f"Приведение к структуре с {target_cash_pct:.1f}% кеша от капитала"
-    else:
-        base_budget = free_cash
-        scenario_desc = "Распределяем только доступные деньги, не трогая текущие позиции"
+            scenario_desc = f"Приводим к структуре с {target_cash_pct:.1f}% кеша. База: {fmt_ru(base_budget, 0)} ₽."
 
     info_lines = [
-        f"Стоимость активов: {fmt_ru(current_stocks_value, 0)} ₽ | "
+        f"Стоимость акций: {fmt_ru(current_stocks_value, 0)} ₽ | "
         f"Кеш: {fmt_ru(cash, 0)} ₽ ({cash_pct:.1f}%) | "
         f"Собственный капитал: {fmt_ru(equity, 0)} ₽",
     ]
     if margin_loan > 0:
-        info_lines.append(f"Долг (плечо): {fmt_ru(margin_loan, 0)} ₽")
+        info_lines.append(f"⚠ Долг (плечо): {fmt_ru(margin_loan, 0)} ₽")
     info_lines.append(f"**Режим:** {scenario_desc}")
     info_lines.append(f"**База для распределения:** {fmt_ru(base_budget, 0)} ₽")
     st.info("\n".join(info_lines))
@@ -181,7 +178,7 @@ def render_rebalance():
         )
 
     st.markdown("### 2. Выбор активов (тикеров)")
-    st.caption("Тикеры автоматически загружаются из Excel-файла портфеля. Вы можете изменить их вручную.")
+    st.caption("Тикеры загружаются из портфеля. Можно изменить вручную.")
     all_tickers = sorted(df_stocks["SECID"].unique().tolist())
 
     if "rebal_tickers" not in st.session_state:
@@ -209,14 +206,14 @@ def render_rebalance():
         default_tickers = st.session_state["rebal_tickers"].get(sector, [])
         if f"tags_{sector}" not in st.session_state:
             st.session_state[f"tags_{sector}"] = default_tickers
-        selected = st.multiselect(
+        selected_tickers = st.multiselect(
             f"Активы в секторе «{sector}»",
             options=all_tickers,
             default=default_tickers,
             key=f"tags_{sector}",
             label_visibility="collapsed",
         )
-        st.session_state["rebal_tickers"][sector] = selected
+        st.session_state["rebal_tickers"][sector] = selected_tickers
         state.set_global("rebal_tickers_data", st.session_state["rebal_tickers"])
 
     st.markdown("### 3. Итоговая таблица действий")
@@ -257,20 +254,13 @@ def render_rebalance():
             price = float(inst.price) if float(inst.price) > 0 else current_tvh
             lot_size = float(inst.lot_size) if float(inst.lot_size) > 0 else 1.0
 
-            # ЕДИНЫЙ источник div_12m (исправление ошибки 2)
             div_12m = get_div_12m(t)
-
-            # База для div_yield: ТВХ если есть позиция, иначе рыночная цена (исправление ошибки 3)
             price_for_yield = current_tvh if current_tvh > 0 else price
             div_yield = (div_12m / price_for_yield * 100) if price_for_yield > 0 else 0.0
 
-            # Коэффициент корректировки
             coefficient = div_yield / cb_rate if cb_rate > 0 and div_yield > 0 else 1.0
-
-            # Скорректированная сумма (только для отображения)
             adjusted_amount = planned_amount * coefficient
 
-            # Целевые лоты по скорректированной сумме
             if price > 0 and adjusted_amount > 0:
                 target_lots = int(math.floor(adjusted_amount / (price * lot_size)))
             else:
@@ -278,12 +268,20 @@ def render_rebalance():
 
             action_lots = target_lots - current_lots
 
-            if action_lots > 0:
-                action_str = f"Купить {action_lots}"
-            elif action_lots < 0 and "С продажей" in scenario:
-                action_str = f"Продать {abs(action_lots)}"
+            if selected_key == "cash_only":
+                if action_lots > 0:
+                    action_str = f"Купить {action_lots}"
+                else:
+                    action_str = "Держать"
+            elif selected_key in ("stocks_only", "stocks_plus_cash", "full_rebalance"):
+                if action_lots > 0:
+                    action_str = f"Купить {action_lots}"
+                elif action_lots < 0:
+                    action_str = f"Продать {abs(action_lots)}"
+                else:
+                    action_str = "Держать"
             else:
-                action_str = "Держать"
+                action_str = "—"
 
             table_rows.append({
                 "Сектор": sector,
@@ -303,12 +301,16 @@ def render_rebalance():
             })
 
     if table_rows:
-        # ИСПРАВЛЕНИЕ ОШИБКИ 1: сохраняем БАЗОВУЮ сумму, а не скорректированную
-        # Коэффициент будет применён в portfolio.py один раз
         planned_amounts = {}
         for r in table_rows:
             planned_amounts[r["Тикер"]] = float(r["Планируемая сумма, ₽"])
         state.set_global("rebalance_planned_amounts", planned_amounts)
+        state.set_global("rebalance_meta", {
+            "cb_rate": cb_rate,
+            "index_div_yield": index_div_yield,
+            "scenario": selected_key,
+            "base_budget": base_budget,
+        })
 
     if not table_rows:
         st.info("Добавьте тикеры в секторы, чтобы увидеть расчет.")
@@ -327,7 +329,6 @@ def render_rebalance():
         else:
             styles[3] = "background-color: #F44336; color: white; font-weight: bold;"
 
-        # Див. доходность — цветная подсветка
         div_yield = row["Див. доходность, %"]
         div_idx = list(row.index).index("Див. доходность, %")
         if div_yield >= cb_rate:
@@ -337,7 +338,6 @@ def render_rebalance():
         else:
             styles[div_idx] = "background-color: #F44336; color: white; font-weight: bold;"
 
-        # Коэффициент — цветная подсветка
         coeff = row["Коэфф. (див/цб)"]
         coeff_idx = list(row.index).index("Коэфф. (див/цб)")
         if coeff >= 1.0:
@@ -379,17 +379,3 @@ def render_rebalance():
         f"**Итого базовая сумма:** {fmt_ru(total_planned, 0)} ₽ | "
         f"**Итого скорректированная:** {fmt_ru(total_adjusted, 0)} ₽ из {fmt_ru(base_budget, 0)} ₽"
     )
-
-    if "Тактическая" in scenario:
-        if margin_loan > 0:
-            st.info(
-                f"Свободного кеша нет, используется плечо {fmt_ru(margin_loan, 0)} ₽. "
-                f"Для выхода в безубыточное положение (кеш = 0) необходимо пополнить счет на {fmt_ru(margin_loan, 0)} ₽."
-            )
-        elif base_budget <= 0:
-            st.info("Нет свободного кеша для тактической докупки.")
-        else:
-            st.info(
-                f"После докупки доля кеша снизится. Для возврата к целевому {target_cash_pct:.1f}% "
-                f"потребуется пополнить счет или высвободить средства при росте активов."
-            )
