@@ -4,16 +4,9 @@ import streamlit as st
 import pandas as pd
 import math
 from core import state
-from core.market import fetch_moex_stocks, fetch_moex_indices, fetch_extreme_close, fetch_many_dividends
+from core.market import fetch_moex_stocks, fetch_moex_indices, fetch_extreme_close, fetch_dividends_dohod
 from core.ranking import calc_ranking
 from core.calc import get_instrument
-
-
-def _normalize_index_div_yield(raw: float) -> float:
-    raw = float(raw)
-    if 0 < raw < 1.5:
-        return raw * 100
-    return raw
 
 
 def fmt_ru(v, decimals=2):
@@ -29,6 +22,37 @@ def fmt_ru(v, decimals=2):
     return f"{v:,.{decimals}f}".replace(",", " ").replace(".", ",")
 
 
+def _normalize_index_div_yield(raw: float) -> float:
+    raw = float(raw)
+    if 0 < raw < 1.5:
+        return raw * 100
+    return raw
+
+
+def get_div_12m(ticker: str) -> float:
+    """Единая функция получения дивидендов за 12м с приоритетами.
+    Приоритет: Отладка (overrides) → DSI 12м → future_dividends → dohod.ru
+    """
+    # 1. Overrides (файл "Отладка")
+    overrides = state.g("ticker_overrides", {})
+    if isinstance(overrides, dict) and ticker in overrides and overrides[ticker].get("div_12m"):
+        return float(overrides[ticker]["div_12m"])
+
+    # 2. DSI "всего 12м" (из Источников)
+    div_12m_dsi = state.g("div_12m_from_dsi", {})
+    if isinstance(div_12m_dsi, dict) and ticker in div_12m_dsi:
+        return float(div_12m_dsi[ticker])
+
+    # 3. future_dividends (из листа Дивиденды)
+    future_divs = state.g("future_dividends", {})
+    if isinstance(future_divs, dict) and ticker in future_divs:
+        return float(future_divs[ticker])
+
+    # 4. dohod.ru (последний приоритет)
+    divs_data = fetch_dividends_dohod(ticker)
+    return float(divs_data.get("div_12m", 0.0))
+
+
 def render_portfolio(df_stocks: pd.DataFrame):
     st.subheader("Портфель")
     port_data = state.g("portfolio_data", [])
@@ -42,6 +66,9 @@ def render_portfolio(df_stocks: pd.DataFrame):
     cb_rate = float(state.g("cb_rate", 14.0))
     tax_rate = float(state.g("tax_rate", 13.0)) / 100.0
     index_div_yield = _normalize_index_div_yield(state.g("index_div_yield", 0.0))
+
+    # Определяем сценарий ребалансировки (для корректных действий)
+    rebal_scenario = state.g("rebal_scenario", "Без продажи (Перераспределить весь портфель + кеш)")
 
     with st.spinner("Расчёт рейтинга акций портфеля..."):
         df_indices = fetch_moex_indices()
@@ -118,20 +145,12 @@ def render_portfolio(df_stocks: pd.DataFrame):
                 key="ui_cash_pct", on_change=_sync_cash_pct
             )
 
-    tickers = df_port["Тикер"].tolist()
-    with st.spinner("Загрузка дивидендов..."):
-        divs_data = fetch_many_dividends(tickers)
-
-    future_divs = state.g("future_dividends", {})
-    if not isinstance(future_divs, dict):
-        future_divs = {}
+    # Читаем базовые суммы из ребалансировки (без коэффициента!)
     planned_amounts = state.g("rebalance_planned_amounts", {})
     if not isinstance(planned_amounts, dict):
         planned_amounts = {}
-    overrides = state.g("ticker_overrides", {})
 
-    if not planned_amounts:
-        st.warning("Таблица «Ребалансировка» пуста. Рекомендации будут равны 0.")
+    overrides = state.g("ticker_overrides", {})
 
     st.caption(
         f"Ставка ЦБ: **{cb_rate:.2f}%** | "
@@ -139,9 +158,29 @@ def render_portfolio(df_stocks: pd.DataFrame):
         f"Налог: **{tax_rate*100:.0f}%**"
     )
 
-    rows = []
+    # ============================================================
+    # ПЕРВЫЙ ПРОХОД: считаем total_value для корректных долей
+    # ============================================================
     total_value = 0.0
     total_cost = 0.0
+
+    for _, r in df_port.iterrows():
+        t = str(r["Тикер"]).strip()
+        avg_price = float(r["ТВХ"])
+        lots = int(float(r["Лотов"]))
+        inst = get_instrument(t, df_stocks)
+        current_price = inst.price if inst.price > 0 else avg_price
+        lot_size = inst.lot_size if inst.lot_size > 0 else 1
+        shares = lots * lot_size
+        cost = avg_price * shares
+        value = current_price * shares
+        total_value += value
+        total_cost += cost
+
+    # ============================================================
+    # ВТОРОЙ ПРОХОД: считаем все метрики с корректными долями
+    # ============================================================
+    rows = []
     total_gross_div = 0.0
     total_net_div = 0.0
 
@@ -159,18 +198,14 @@ def render_portfolio(df_stocks: pd.DataFrame):
         pl_rub = value - cost
         pl_pct = (current_price / avg_price - 1) * 100 if avg_price > 0 else 0.0
 
-        if t in overrides and overrides[t].get("div_12m"):
-            div_12m = overrides[t]["div_12m"]
-        else:
-            div_12m_dsi = state.g("div_12m_from_dsi", {})
-            if isinstance(div_12m_dsi, dict) and t in div_12m_dsi:
-                div_12m = div_12m_dsi[t]
-            else:
-                div_12m = divs_data.get(t, {}).get("div_12m", 0.0)
+        # ЕДИНЫЙ источник div_12m (исправление ошибки 2)
+        div_12m = get_div_12m(t)
 
-        div_yield_tvh = (div_12m / avg_price * 100) if avg_price > 0 else 0.0
+        # База для div_yield: ТВХ если есть, иначе рыночная цена (исправление ошибки 3)
+        price_for_yield = avg_price if avg_price > 0 else current_price
+        div_yield_tvh = (div_12m / price_for_yield * 100) if price_for_yield > 0 else 0.0
 
-        fut_div_per_share = future_divs.get(t, 0.0)
+        fut_div_per_share = state.g("future_dividends", {}).get(t, 0.0)
         gross_div = fut_div_per_share * shares
         net_div = gross_div * (1 - tax_rate)
 
@@ -185,51 +220,43 @@ def render_portfolio(df_stocks: pd.DataFrame):
 
         ticker_score = score_map.get(t, 0)
 
-        # Планируемая сумма из ребалансировки
-        planned_amount = float(planned_amounts.get(t, 0.0))
+        # Базовая сумма из ребалансировки (без коэффициента — исправление ошибки 1)
+        base_planned = float(planned_amounts.get(t, 0.0))
 
-        # Доля в портфеле
-        total_portfolio_value = total_value + float(state.g("portfolio_cash", 0.0))
-        share_in_portfolio = (value / total_portfolio_value * 100) if total_portfolio_value > 0 else 0.0
+        # Доля в портфеле считается ПОСЛЕ накопления total_value (исправление ошибки 5)
+        share_in_portfolio = (value / total_value * 100) if total_value > 0 else 0.0
 
-        # Лоты, которые можно купить на планируемую сумму по ТВХ
-        lots_on_planned = 0
-        if planned_amount > 0 and avg_price > 0:
-            lots_on_planned = int(math.floor(planned_amount / (avg_price * lot_size)))
-
-        # Коэффициент корректировки по дивидендной доходности
-        # Если див.доходность = ставке ЦБ → коэффициент = 1 (норма)
-        # Если див.доходность = 7% при ставке 14% → коэффициент = 0.5 (сокращение)
-        # Если див.доходность = 21% при ставке 14% → коэффициент = 1.5 (увеличение)
+        # Коэффициент корректировки
         coefficient = div_yield_tvh / cb_rate if cb_rate > 0 and div_yield_tvh > 0 else 1.0
 
-        # Скорректированная планируемая сумма
-        adjusted_amount = planned_amount * coefficient
+        # Скорректированная сумма
+        adjusted_amount = base_planned * coefficient
 
-        # Целевые лоты (по скорректированной сумме и текущей цене)
-        price_for_calc = current_price if current_price > 0 else avg_price
+        # Лоты на базовую планируемую сумму
+        lots_on_planned = 0
+        if base_planned > 0 and price_for_yield > 0:
+            lots_on_planned = int(math.floor(base_planned / (price_for_yield * lot_size)))
+
+        # Целевые лоты по скорректированной сумме
         target_lots = 0
-        if price_for_calc > 0 and adjusted_amount > 0:
-            target_lots = int(math.floor(adjusted_amount / (price_for_calc * lot_size)))
+        if current_price > 0 and adjusted_amount > 0:
+            target_lots = int(math.floor(adjusted_amount / (current_price * lot_size)))
 
-        # Загруженность: текущие лоты / целевые лоты * 100
-        load_pct = 0.0
-        if target_lots > 0:
-            load_pct = (lots / target_lots) * 100
+        # Загруженность
+        load_pct = (lots / target_lots * 100) if target_lots > 0 else 0.0
 
+        # Действия с учётом сценария (исправление ошибки 4)
         action_lots = target_lots - lots
-        if planned_amount > 0:
+        if base_planned > 0:
             if action_lots > 0:
                 action_str = f"Купить {action_lots}"
-            elif action_lots < 0:
+            elif action_lots < 0 and "С продажей" in rebal_scenario:
                 action_str = f"Продать {abs(action_lots)}"
             else:
                 action_str = "Держать"
         else:
             action_str = "—"
 
-        total_value += value
-        total_cost += cost
         total_gross_div += gross_div
         total_net_div += net_div
 
@@ -250,7 +277,7 @@ def render_portfolio(df_stocks: pd.DataFrame):
             "Див. доходность, %": div_yield_tvh,
             "Див брутто": gross_div,
             "Див нетто": net_div,
-            "Планируемая сумма, ₽": planned_amount,
+            "Планируемая сумма, ₽": base_planned,
             "Коэфф. (див/цб)": coefficient,
             "Скорр. сумма, ₽": adjusted_amount,
             "Лотов на план. сумму": lots_on_planned,
