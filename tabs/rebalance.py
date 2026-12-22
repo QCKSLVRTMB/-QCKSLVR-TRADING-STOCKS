@@ -28,7 +28,7 @@ def fmt_ru(v, decimals=2):
 
 
 def get_div_12m(ticker: str) -> float:
-    """Единая функция получения дивидендов за 12м с учётом приоритетов.
+    """Единая функция получения дивидендов за 12м с приоритетами.
     Приоритет: Отладка (overrides) → DSI 12м → future_dividends → dohod.ru
     """
     # 1. Overrides (файл "Отладка")
@@ -51,6 +51,13 @@ def get_div_12m(ticker: str) -> float:
     return float(divs_data.get("div_12m", 0.0))
 
 
+def _normalize_index_div_yield(raw: float) -> float:
+    raw = float(raw)
+    if 0 < raw < 1.5:
+        return raw * 100
+    return raw
+
+
 def render_rebalance():
     st.subheader("Ребалансировка портфеля")
     st.markdown("Распределение целевого капитала по секторам и активам на основе их рейтинговых баллов.")
@@ -68,7 +75,7 @@ def render_rebalance():
 
     cb_rate = float(state.g("cb_rate", 14.0))
     _raw_idx = float(state.g("index_div_yield", 0.0) or 0.0)
-    index_div_yield = _raw_idx * 100 if 0 < _raw_idx < 1.5 else _raw_idx
+    index_div_yield = _normalize_index_div_yield(state.g("index_div_yield", 0.0))
 
     with st.spinner("Расчет баллов акций..."):
         imoex_ext, _ = fetch_extreme_close("IMOEX", extreme_date, market="index")
@@ -112,6 +119,9 @@ def render_rebalance():
             "3. Идеально для усреднения: распределяется только доступный кеш, не трогая текущие позиции."
         ),
     )
+
+    # Сохраняем сценарий для использования в portfolio.py (исправление ошибки 4)
+    state.set_global("rebal_scenario", scenario)
 
     if "Без продажи" in scenario:
         base_budget = current_stocks_value + free_cash
@@ -247,23 +257,17 @@ def render_rebalance():
             price = float(inst.price) if float(inst.price) > 0 else current_tvh
             lot_size = float(inst.lot_size) if float(inst.lot_size) > 0 else 1.0
 
-            # ============================================================
-            # ЕДИНАЯ ЛОГИКА ДИВИДЕНДНОЙ ДОХОДНОСТИ (как в portfolio.py)
-            # ============================================================
-            # Получаем div_12m через единую функцию с приоритетами
+            # ЕДИНЫЙ источник div_12m (исправление ошибки 2)
             div_12m = get_div_12m(t)
 
-            # База для расчёта доходности: ТВХ если есть позиция, иначе рыночная цена
+            # База для div_yield: ТВХ если есть позиция, иначе рыночная цена (исправление ошибки 3)
             price_for_yield = current_tvh if current_tvh > 0 else price
             div_yield = (div_12m / price_for_yield * 100) if price_for_yield > 0 else 0.0
 
-            # Коэффициент корректировки: див.доходность / ставка ЦБ
-            # 14% ЦБ, 7% див → 0.5 (сокращение позиции на 50%)
-            # 14% ЦБ, 14% див → 1.0 (норма)
-            # 14% ЦБ, 21% див → 1.5 (увеличение позиции на 50%)
+            # Коэффициент корректировки
             coefficient = div_yield / cb_rate if cb_rate > 0 and div_yield > 0 else 1.0
 
-            # Скорректированная сумма
+            # Скорректированная сумма (только для отображения)
             adjusted_amount = planned_amount * coefficient
 
             # Целевые лоты по скорректированной сумме
@@ -299,10 +303,11 @@ def render_rebalance():
             })
 
     if table_rows:
+        # ИСПРАВЛЕНИЕ ОШИБКИ 1: сохраняем БАЗОВУЮ сумму, а не скорректированную
+        # Коэффициент будет применён в portfolio.py один раз
         planned_amounts = {}
         for r in table_rows:
-            # Сохраняем скорректированную сумму как планируемую
-            planned_amounts[r["Тикер"]] = float(r["Скорр. сумма, ₽"])
+            planned_amounts[r["Тикер"]] = float(r["Планируемая сумма, ₽"])
         state.set_global("rebalance_planned_amounts", planned_amounts)
 
     if not table_rows:
