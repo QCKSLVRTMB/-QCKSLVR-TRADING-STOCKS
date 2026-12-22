@@ -30,25 +30,16 @@ def _normalize_index_div_yield(raw: float) -> float:
 
 
 def get_div_12m(ticker: str) -> float:
-    """Единая функция получения дивидендов за 12м с приоритетами.
-    Приоритет: Отладка (overrides) → DSI 12м → future_dividends → dohod.ru
-    """
-    # 1. Overrides (файл "Отладка")
+    """Единая функция получения дивидендов за 12м с приоритетами."""
     overrides = state.g("ticker_overrides", {})
     if isinstance(overrides, dict) and ticker in overrides and overrides[ticker].get("div_12m"):
         return float(overrides[ticker]["div_12m"])
-
-    # 2. DSI "всего 12м" (из Источников)
     div_12m_dsi = state.g("div_12m_from_dsi", {})
     if isinstance(div_12m_dsi, dict) and ticker in div_12m_dsi:
         return float(div_12m_dsi[ticker])
-
-    # 3. future_dividends (из листа Дивиденды)
     future_divs = state.g("future_dividends", {})
     if isinstance(future_divs, dict) and ticker in future_divs:
         return float(future_divs[ticker])
-
-    # 4. dohod.ru (последний приоритет)
     divs_data = fetch_dividends_dohod(ticker)
     return float(divs_data.get("div_12m", 0.0))
 
@@ -67,8 +58,7 @@ def render_portfolio(df_stocks: pd.DataFrame):
     tax_rate = float(state.g("tax_rate", 13.0)) / 100.0
     index_div_yield = _normalize_index_div_yield(state.g("index_div_yield", 0.0))
 
-    # Определяем сценарий ребалансировки (для корректных действий)
-    rebal_scenario = state.g("rebal_scenario", "Без продажи (Перераспределить весь портфель + кеш)")
+    rebal_scenario = state.g("rebal_scenario", "cash_only")
 
     with st.spinner("Расчёт рейтинга акций портфеля..."):
         df_indices = fetch_moex_indices()
@@ -145,7 +135,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
                 key="ui_cash_pct", on_change=_sync_cash_pct
             )
 
-    # Читаем базовые суммы из ребалансировки (без коэффициента!)
     planned_amounts = state.g("rebalance_planned_amounts", {})
     if not isinstance(planned_amounts, dict):
         planned_amounts = {}
@@ -158,9 +147,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
         f"Налог: **{tax_rate*100:.0f}%**"
     )
 
-    # ============================================================
-    # ПЕРВЫЙ ПРОХОД: считаем total_value для корректных долей
-    # ============================================================
     total_value = 0.0
     total_cost = 0.0
 
@@ -177,9 +163,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
         total_value += value
         total_cost += cost
 
-    # ============================================================
-    # ВТОРОЙ ПРОХОД: считаем все метрики с корректными долями
-    # ============================================================
     rows = []
     total_gross_div = 0.0
     total_net_div = 0.0
@@ -198,10 +181,8 @@ def render_portfolio(df_stocks: pd.DataFrame):
         pl_rub = value - cost
         pl_pct = (current_price / avg_price - 1) * 100 if avg_price > 0 else 0.0
 
-        # ЕДИНЫЙ источник div_12m (исправление ошибки 2)
         div_12m = get_div_12m(t)
 
-        # База для div_yield: ТВХ если есть, иначе рыночная цена (исправление ошибки 3)
         price_for_yield = avg_price if avg_price > 0 else current_price
         div_yield_tvh = (div_12m / price_for_yield * 100) if price_for_yield > 0 else 0.0
 
@@ -220,32 +201,24 @@ def render_portfolio(df_stocks: pd.DataFrame):
 
         ticker_score = score_map.get(t, 0)
 
-        # Базовая сумма из ребалансировки (без коэффициента — исправление ошибки 1)
         base_planned = float(planned_amounts.get(t, 0.0))
 
-        # Доля в портфеле считается ПОСЛЕ накопления total_value (исправление ошибки 5)
         share_in_portfolio = (value / total_value * 100) if total_value > 0 else 0.0
 
-        # Коэффициент корректировки
         coefficient = div_yield_tvh / cb_rate if cb_rate > 0 and div_yield_tvh > 0 else 1.0
 
-        # Скорректированная сумма
         adjusted_amount = base_planned * coefficient
 
-        # Лоты на базовую планируемую сумму
         lots_on_planned = 0
         if base_planned > 0 and price_for_yield > 0:
             lots_on_planned = int(math.floor(base_planned / (price_for_yield * lot_size)))
 
-        # Целевые лоты по скорректированной сумме
         target_lots = 0
         if current_price > 0 and adjusted_amount > 0:
             target_lots = int(math.floor(adjusted_amount / (current_price * lot_size)))
 
-        # Загруженность
         load_pct = (lots / target_lots * 100) if target_lots > 0 else 0.0
 
-        # Действия с учётом сценария (исправление ошибки 4)
         action_lots = target_lots - lots
         if base_planned > 0:
             if action_lots > 0:
@@ -316,7 +289,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
     def style_pl(row):
         styles = [""] * len(row)
 
-        # Вид актива (колонка 2)
         color = row["Вид актива"]
         if color == "green":
             styles[2] = "background-color: #4CAF50; color: #4CAF50;"
@@ -327,7 +299,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
         elif color == "red":
             styles[2] = "background-color: #F44336; color: #F44336;"
 
-        # Баллы (колонка 3)
         score = float(row["Баллы"])
         if score >= 700:
             styles[3] = "background-color: #4CAF50; color: white; font-weight: bold;"
@@ -336,7 +307,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
         else:
             styles[3] = "background-color: #F44336; color: white; font-weight: bold;"
 
-        # Прибыль или убыток (колонка 10) и P/L % (колонка 11)
         if row["Прибыль или убыток"] > 0:
             styles[10] = "color: #4CAF50; font-weight: bold;"
             styles[11] = "color: #4CAF50; font-weight: bold;"
@@ -344,7 +314,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
             styles[10] = "color: #F44336; font-weight: bold;"
             styles[11] = "color: #F44336; font-weight: bold;"
 
-        # Див. доходность (колонка 13)
         div_yield = row["Див. доходность, %"]
         if div_yield >= cb_rate:
             styles[13] = "background-color: #4CAF50; color: white; font-weight: bold;"
@@ -353,7 +322,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
         else:
             styles[13] = "background-color: #F44336; color: white; font-weight: bold;"
 
-        # Загруженность (колонка 20)
         load = row["Загруженность, %"]
         load_idx = list(row.index).index("Загруженность, %")
         if load > 120:
@@ -363,7 +331,6 @@ def render_portfolio(df_stocks: pd.DataFrame):
         elif load >= 90:
             styles[load_idx] = "background-color: #4CAF50; color: white; font-weight: bold;"
 
-        # Действия (колонка 21)
         act = row["Действия"]
         act_idx = list(row.index).index("Действия")
         if "Купить" in act:
