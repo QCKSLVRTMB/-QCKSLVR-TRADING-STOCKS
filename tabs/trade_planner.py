@@ -13,7 +13,6 @@ from ui.theme import seg
 
 
 def fmt_ru(v, decimals=2):
-    """Форматирование числа в русском стиле: 11 131,21"""
     if v is None or (isinstance(v, float) and pd.isna(v)):
         return "—"
     try:
@@ -62,7 +61,6 @@ def snap_points(pts, df):
 
 
 def render_metrics_table(title, rows):
-    """Рендерит таблицу метрик через st.components.v1.html()."""
     html = f"""
     <!DOCTYPE html>
     <html>
@@ -111,9 +109,6 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
 
     st.subheader(f"{ticker} — {inst.name}")
 
-    # ============================================================
-    # 1. БАЗОВЫЕ МЕТРИКИ ИНСТРУМЕНТА
-    # ============================================================
     base_rows = [
         ("Цена", f"{fmt_ru(inst.price)} ₽", "Текущая рыночная цена акции", "neutral"),
         ("Лот", f"{inst.lot_size} шт.", "Количество акций в одном лоте", "neutral"),
@@ -122,9 +117,6 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     ]
     render_metrics_table("Инструмент", base_rows)
 
-    # ============================================================
-    # 2. ДАННЫЕ ИЗ ПОРТФЕЛЯ И РЕБАЛАНСИРОВКИ
-    # ============================================================
     portfolio_data_list = state.g("portfolio_data", [])
     port_item = next((p for p in portfolio_data_list if p.get("Тикер") == ticker), None)
 
@@ -161,9 +153,6 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     lot_size = inst.lot_size if inst.lot_size > 0 else 1
     current_cost = current_tvh * current_lots * lot_size if current_tvh > 0 else 0.0
 
-    # ============================================================
-    # 3. РАСЧЁТ УСРЕДНЕНИЯ (ТВХ)
-    # ============================================================
     st.markdown("### Расчёт усреднения (ТВХ)")
 
     if "entries" not in tdata:
@@ -240,7 +229,6 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
             })
             has_new_entries = True
 
-        # ИСПРАВЛЕНИЕ: исключаем locked строки из расчёта
         calc_df = edited[edited.get("Lock", False) != True].dropna(subset=["Цена", "Лотов"]).copy()
         calc_df["Цена"] = pd.to_numeric(calc_df["Цена"], errors="coerce")
         calc_df["Лотов"] = pd.to_numeric(calc_df["Лотов"], errors="coerce")
@@ -267,9 +255,7 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
         if total_buy_lots > 0 and total_buy_cost > 0:
             new_avg_line = total_buy_cost / (total_buy_lots * lot_size)
 
-    # ============================================================
-    # 4. ЭФФЕКТИВНЫЕ ЗНАЧЕНИЯ ПОСЛЕ УСРЕДНЕНИЯ
-    # ============================================================
+    # Эффективные значения после усреднения
     effective_lots = current_lots + total_buy_lots - total_sell_lots
     if effective_lots < 0:
         effective_lots = 0
@@ -279,6 +265,8 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     else:
         effective_tvh = current_tvh
 
+    # ИСПРАВЛЕНИЕ: добавлен расчёт effective_cost
+    effective_cost = effective_tvh * effective_lots * lot_size if effective_tvh > 0 else 0.0
     effective_value = inst.price * effective_lots * lot_size
     effective_pl = effective_value - effective_cost if (port_item or has_new_entries) else 0.0
     effective_pl_pct = (inst.price / effective_tvh - 1) * 100 if effective_tvh > 0 else 0.0
@@ -308,9 +296,6 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
         action_str = "—"
         action_color = "neutral"
 
-    # ============================================================
-    # 5. ТАБЛИЦА "ПОРТФЕЛЬНАЯ ПОЗИЦИЯ"
-    # ============================================================
     if port_item or has_new_entries:
         portfolio_rows = [
             ("Лотов", f"{effective_lots}", f"Текущие лоты{f' + {total_buy_lots} покупок' if total_buy_lots > 0 else ''}{f' - {total_sell_lots} продаж' if total_sell_lots > 0 else ''}", "neutral"),
@@ -328,9 +313,6 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     else:
         st.info("Позиция не загружена в портфель.")
 
-    # ============================================================
-    # 6. ТАБЛИЦА "ПЛАН РЕБАЛАНСИРОВКИ"
-    # ============================================================
     if load_pct > 120:
         load_color = "bad"
         load_tooltip = f"Перегружена ({load_pct:.0f}% > 120%)"
@@ -354,9 +336,6 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
     ]
     render_metrics_table("План ребалансировки", rebalance_rows)
 
-    # ============================================================
-    # 7. РЕЗУЛЬТАТ УСРЕДНЕНИЯ
-    # ============================================================
     if has_new_entries:
         st.markdown("##### Результат усреднения")
         r1, r2, r3 = st.columns(3)
@@ -379,9 +358,6 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
                 )
             st.success(f"**Итого прибыль от продаж: {fmt_ru(total_profit, 0)} ₽**")
 
-    # ============================================================
-    # 8. ПАРАМЕТРЫ СДЕЛКИ
-    # ============================================================
     st.markdown("### Параметры сделки")
 
     c_sl, c_tp = st.columns(2)
@@ -406,9 +382,6 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
         )
         tdata["sell_level"] = float(sell_level) if sell_level > 0 else None
 
-    # ============================================================
-    # 9. ГРАФИКИ РЫНКА
-    # ============================================================
     st.markdown("### Графики рынка")
 
     c_tog1, c_tog2, c_tog3 = st.columns(3)
@@ -521,9 +494,6 @@ def render_trade_planner(ticker: str, df_stocks: pd.DataFrame):
                             threshold_pct=overlap_pct, colors=colors_slice
                         )
 
-    # ============================================================
-    # 10. ОТРИСОВКА ГРАФИКОВ ПО ТАЙМФРЕЙМАМ
-    # ============================================================
     chart_tabs = st.tabs([cfg["label"] for cfg in INTERVALS.values()])
     for tab, (tf_name, cfg) in zip(chart_tabs, INTERVALS.items()):
         with tab:
